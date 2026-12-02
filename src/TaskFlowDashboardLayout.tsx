@@ -31,6 +31,8 @@ export type Page =
   | "Architectural Plan"
   | "Motion Graphics"
   | "Programming"
+  | "Microcontrollers"
+  | "MCP Connections"
   | "Content Editing"
   | "AI TaskFlow 3D"
   | "AI Planner"
@@ -89,6 +91,8 @@ const pageLabels: Record<Page, string> = {
   "Architectural Plan": "المخطط المعماري",
   "Motion Graphics": "موشن جرافيك",
   Programming: "البرمجة",
+  Microcontrollers: "المتحكمات الدقيقة",
+  "MCP Connections": "اتصالات MCP",
   "Content Editing": "مونتاج المحتوى",
   "AI TaskFlow 3D": "AI TaskFlow 3D",
   Skills: "المهارات",
@@ -108,7 +112,7 @@ const navGroups: { label: string; englishLabel: string; pages: Page[] }[] = [
   {
     label: "استوديو AI",
     englishLabel: "AI Studio",
-    pages: ["AI Chat", "Programming", "Content Editing", "Speaking Trainer", "Design", "Architectural Plan", "Motion Graphics", "Skills", "AI Planner"],
+    pages: ["AI Chat", "Programming", "Microcontrollers", "MCP Connections", "Content Editing", "Speaking Trainer", "Design", "Architectural Plan", "Motion Graphics", "Skills", "AI Planner"],
   },
   { label: "إدارة", englishLabel: "Administration", pages: ["AI Providers", "Settings"] },
 ];

@@ -4,6 +4,8 @@ import { buildCirculationDoors, deriveWallsFromRooms, placeOpeningsOnWalls, room
 import { API_BASE, apiFetch, deliverArtifactToTelegram, sanitizeArtifactFilename, serviceUrl } from "./api";
 import { analyzeImageWithFlorence, imageCapability } from "./localVision";
 import "./ArchitecturalPlanStudio.css";
+import { issueAtLine, lineFromDiagnostic, repairInvalidLines, type LineRepairIssue } from "./lineRepair";
+import { requestLineRepair } from "./lineRepairApi";
 import { useLanguage, translate } from "./localization";
 import { formatW2MPlan, parseW2MPlan } from "./w2mFormats";
 
@@ -177,8 +179,11 @@ export default function ArchitecturalPlanStudio({
   const latestPlan = useRef(plan);
 
   useEffect(() => {
-    if (!engine2dEnabled) setView("model");
-    else if (!engine3dEnabled) setView("plan");
+    const timer = window.requestAnimationFrame(() => {
+      if (!engine2dEnabled) setView("model");
+      else if (!engine3dEnabled) setView("plan");
+    });
+    return () => window.cancelAnimationFrame(timer);
   }, [engine2dEnabled, engine3dEnabled]);
 
   useEffect(() => { latestPlan.current = plan; }, [plan]);
@@ -400,9 +405,8 @@ export default function ArchitecturalPlanStudio({
           return analyzeImageWithFlorence(sourceImage, controller.signal);
         })()
         : "";
-      const systemPrompt = `You are a strict architectural CAD generator and image-to-plan extractor. Output one complete W2M/2 PLAN program only, with no prose or Markdown:
-W2M/2 PLAN
-TITLE "Plan name"
+      const systemPrompt = `You are a strict architectural CAD generator and image-to-plan extractor.       Output one complete W2M/3 PLAN program only, with no prose or Markdown:
+      W2M/3 PLANTITLE "Plan name"
 UNITS m
 WALL x1 y1 x2 y2 height thickness
 ROOM "room name" x y width height
@@ -429,7 +433,7 @@ Write one record per line, numeric values only, no commas or units suffixes. Ana
               provider_id: providerId,
               message: isFirst
                 ? message
-                : `Continue the W2M/2 PLAN program from the exact final character of the preceding assistant message. Do not repeat any record or header. Output only complete new lines that continue the program, and finish with END PLAN then END W2M. Recent source tail:\n${reply.slice(-8000)}`,
+                : `Continue the W2M/3 PLAN program from the exact final character of the preceding assistant message. Do not repeat any record or header. Output only complete new lines that continue the program, and finish with END PLAN then END W2M. Recent source tail:\n${reply.slice(-8000)}`,
               images: isFirst && sourceImage && !localImageCaption ? [sourceImage] : [],
               system_prompt: systemPrompt,
               history,
@@ -460,7 +464,7 @@ Write one record per line, numeric values only, no commas or units suffixes. Ana
             }
             if (chunk.done) break;
           }
-          history.push({ role: "user", content: isFirst ? message : "Continue the W2M/2 PLAN source exactly from the preceding response without repeating its final record." });
+          history.push({ role: "user", content: isFirst ? message : "Continue the W2M/3 PLAN source exactly from the preceding response without repeating its final record." });
           history.push({ role: "assistant", content: segment });
           continuation += 1;
         }
@@ -468,8 +472,33 @@ Write one record per line, numeric values only, no commas or units suffixes. Ana
       };
 
       let reply = await requestPlan(initialRequest);
-      let parsed: Plan = parseW2MPlan(reply);
-      let issues = parsed.rooms?.length ? roomLayoutIssues(parsed.rooms) : ["يجب تسمية الغرف والممرات حتى يمكن التحقق من توزيع المساحة."]
+      let parsed: Plan;
+      try {
+        parsed = parseW2MPlan(reply);
+      } catch (reason) {
+        const detail = reason instanceof Error ? reason.message : "Unable to parse the W2M/3 plan.";
+        const line = lineFromDiagnostic(detail);
+        if (line === null) throw reason;
+        const repaired = await repairInvalidLines(
+          reply,
+          [issueAtLine(detail, line)],
+          (repairPrompt) => requestLineRepair(providerId, repairPrompt, controller.signal),
+          (candidate): LineRepairIssue[] => {
+            try {
+              parseW2MPlan(candidate);
+              return [];
+            } catch (caught) {
+              const nextDetail = caught instanceof Error ? caught.message : "Unable to parse the W2M/3 plan.";
+              const nextLine = lineFromDiagnostic(nextDetail);
+              return nextLine === null ? [{ message: nextDetail, lines: [] }] : [issueAtLine(nextDetail, nextLine)];
+            }
+          },
+        );
+        reply = repaired.source;
+        setRawReply(reply);
+        parsed = parseW2MPlan(reply);
+      }
+      let issues = parsed.rooms?.length ? roomLayoutIssues(parsed.rooms) : ["??? ????? ????? ???????? ??? ???? ?????? ?? ????? ???????."];
       for (let repairAttempt = 1; issues.length > 0 && repairAttempt <= 2; repairAttempt += 1) {
         setProgress(`يصحح توزيع الغرف تلقائيًا (المحاولة ${repairAttempt} من 2)...`);
         const repairRequest = [
@@ -477,11 +506,39 @@ Write one record per line, numeric values only, no commas or units suffixes. Ana
           roomLayoutRepairContext(parsed),
           `Validation errors: ${issues.join(" ")}`,
           `Plan to repair: ${JSON.stringify(parsed)}`,
-          "Before returning, calculate every rectangle intersection and total area. Return the entire corrected W2M/2 PLAN program only, not a patch or explanation.",
+          "Before returning, calculate every rectangle intersection and total area. Return the entire corrected W2M/3 PLAN program only, not a patch or explanation.",
         ].join("\n\n");
         reply = await requestPlan(repairRequest);
         parsed = parseW2MPlan(reply);
         issues = parsed.rooms?.length ? roomLayoutIssues(parsed.rooms) : ["يجب تسمية الغرف والممرات."]
+      }
+      if (issues.length > 0 && sourceImage) {
+        const roomLines = reply.split(/\r\n|\n|\r/).flatMap((line, index) =>
+          /^\s*ROOM\b/i.test(line) ? [index + 1] : []);
+        const validatePlan = (candidate: string): LineRepairIssue[] => {
+          try {
+            const value = parseW2MPlan(candidate);
+            const problems = value.rooms?.length ? roomLayoutIssues(value.rooms) : ["The plan has no named rooms."];
+            if (value.rooms?.length && buildCirculationDoors(value.rooms, value.units ?? "m").length < value.rooms.length) {
+              problems.push("The rooms do not form a connected route from the entrance.");
+            }
+            return problems.map((message) => ({ message, lines: roomLines }));
+          } catch (caught) {
+            const message = caught instanceof Error ? caught.message : "Unable to parse the plan.";
+            const line = lineFromDiagnostic(message);
+            return [{ message, lines: line === null ? [] : [line] }];
+          }
+        };
+        const repaired = await repairInvalidLines(
+          reply,
+          issues.map((message) => ({ message, lines: roomLines })),
+          (repairPrompt) => requestLineRepair(providerId, repairPrompt, controller.signal),
+          validatePlan,
+        );
+        reply = repaired.source;
+        setRawReply(reply);
+        parsed = parseW2MPlan(reply);
+        issues = roomLayoutIssues(parsed.rooms ?? []);
       }
       let geometryAdjusted = false;
       if (issues.length > 0) {
@@ -592,7 +649,7 @@ Write one record per line, numeric values only, no commas or units suffixes. Ana
       {rawReply && <section className="architectural-debug architectural-reply">
         <div role="tablist">
           <button type="button" role="tab" aria-selected={replyTab === "result"} onClick={() => setReplyTab("result")}>{translate("النتيجة", language)}</button>
-          <button type="button" role="tab" aria-selected={replyTab === "program"} onClick={() => setReplyTab("program")}>{translate("برنامج W2M/2", language)}</button>
+          <button type="button" role="tab" aria-selected={replyTab === "program"} onClick={() => setReplyTab("program")}>{translate("برنامج W2M/3", language)}</button>
         </div>
         {replyTab === "program"
           ? <pre role="tabpanel">{rawReply}</pre>

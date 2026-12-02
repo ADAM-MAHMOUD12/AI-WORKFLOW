@@ -84,6 +84,53 @@ def test_hosted_telegram_settings_use_cloud_authentication(telegram_database, mo
     assert response.json()["detail"] == "A valid user session is required."
 
 
+def test_hosted_telegram_settings_save_persists_after_profile_setup(telegram_database, monkeypatch):
+    user_id = telegram_database
+    monkeypatch.setattr(main, "IS_VERCEL", True)
+    with database.db_connection() as db:
+        db.execute(
+            """
+            INSERT INTO providers (id, name, kind, base_url, model, encrypted_api_key, user_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            ("provider-1", "Test provider", "openai_compatible", "https://example.com/v1", "test-model", "", user_id),
+        )
+        session = main.create_auth_session(db, user_id)
+
+    async def configure_profile(token, name, description, sections, commands):
+        assert token == "123456:test-token"
+        return {"id": 123456, "username": "taskflow_test_bot"}
+
+    async def restart_bot(_user_id):
+        return None
+
+    monkeypatch.setattr(main, "set_telegram_bot_profile", configure_profile)
+    monkeypatch.setattr(main, "restart_telegram_bot", restart_bot)
+
+    with TestClient(main.app) as client:
+        response = client.put(
+            "/api/telegram-bot",
+            headers={"Authorization": f"Bearer {session}"},
+            json={
+                "bot_token": "123456:test-token",
+                "provider_id": "provider-1",
+                "model": "test-model",
+                "bot_name": "TaskFlow test",
+                "description": "Test bot",
+                "system_prompt": "",
+                "enabled_sections": ["chat"],
+                "command_descriptions": {},
+                "enabled": True,
+            },
+        )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["configured"] is True
+    assert response.json()["bot_username"] == "taskflow_test_bot"
+    saved = main.telegram_bot_row(user_id)
+    assert main.decrypt_secret(saved["encrypted_token"]) == "123456:test-token"
+
+
 def test_hosted_telegram_bot_configures_a_secure_public_webhook(
     telegram_database, monkeypatch
 ):

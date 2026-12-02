@@ -1,0 +1,784 @@
+.microcontroller-studio {
+  display: grid;
+  gap: 18px;
+  max-width: 1500px;
+  margin: 0 auto;
+  padding: 8px 0 28px;
+  color: #e7edf5;
+}
+
+.microcontroller-header,
+.microcontroller-title,
+.microcontroller-section-heading,
+.microcontroller-section-heading > div,
+.microcontroller-editor-actions,
+.microcontroller-inline-actions {
+  display: flex;
+  align-items: center;
+}
+
+.microcontroller-header {
+  justify-content: space-between;
+  gap: 20px;
+  padding: 22px;
+  border: 1px solid rgba(115, 160, 214, 0.22);
+  border-radius: 16px;
+  background: linear-gradient(125deg, rgba(20, 42, 66, 0.97), rgba(20, 28, 42, 0.96));
+}
+
+.microcontroller-title {
+  gap: 14px;
+}
+
+.microcontroller-title > div {
+  min-width: 0;
+}
+
+.microcontroller-mark {
+  display: grid;
+  width: 52px;
+  height: 52px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid rgba(84, 191, 157, 0.38);
+  border-radius: 14px;
+  color: #73e0b4;
+  background: rgba(25, 136, 101, 0.16);
+}
+
+.microcontroller-eyebrow {
+  margin: 0 0 5px;
+  color: #85dcb8;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.13em;
+}
+
+.microcontroller-title h1 {
+  margin: 0;
+  color: #f5f8fc;
+  font-size: clamp(20px, 2.4vw, 28px);
+}
+
+.microcontroller-title p:last-child {
+  margin: 7px 0 0;
+  color: #adbac9;
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.microcontroller-studio button,
+.microcontroller-studio a {
+  display: inline-flex;
+  min-height: 36px;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 7px 11px;
+  border: 1px solid rgba(148, 163, 184, 0.23);
+  border-radius: 8px;
+  color: #dae5f1;
+  background: rgba(20, 29, 42, 0.82);
+  font: inherit;
+  font-size: 12px;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.microcontroller-studio button:hover:not(:disabled),
+.microcontroller-studio a:hover {
+  border-color: rgba(117, 204, 172, 0.55);
+  background: rgba(35, 57, 69, 0.95);
+}
+
+.microcontroller-studio button:disabled {
+  cursor: not-allowed;
+  opacity: 0.48;
+}
+
+.microcontroller-studio button.primary {
+  border-color: rgba(74, 194, 146, 0.48);
+  color: #e8fff5;
+  background: #16704f;
+}
+
+.microcontroller-studio .microcontroller-flash-button {
+  border-color: rgba(74, 194, 146, 0.72);
+  color: #f0fff8;
+  background: linear-gradient(135deg, #16895e, #126747);
+  box-shadow: 0 0 18px rgba(48, 177, 123, 0.13);
+}
+
+.microcontroller-library-picks,
+.microcontroller-library-results {
+  display: grid;
+  gap: 9px;
+}
+
+.microcontroller-library-picks > strong,
+.microcontroller-library-results > strong {
+  color: #c9d6e5;
+  font-size: 11px;
+}
+
+.microcontroller-library-picks > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.microcontroller-library-picks > div button {
+  min-height: 31px;
+  padding: 5px 8px;
+  font-size: 10px;
+}
+
+.microcontroller-library-results {
+  max-height: 380px;
+  overflow: auto;
+  padding-top: 9px;
+  border-top: 1px solid rgba(148, 163, 184, 0.15);
+}
+
+.microcontroller-library-results article {
+  display: grid;
+  gap: 5px;
+  padding: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.13);
+  border-radius: 8px;
+  background: rgba(12, 18, 26, 0.55);
+}
+
+.microcontroller-library-results article > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 7px;
+}
+
+.microcontroller-library-results article b {
+  color: #e4edf7;
+  font-size: 11px;
+}
+
+.microcontroller-library-results article small {
+  color: #94a6bb;
+  font-size: 10px;
+}
+
+.microcontroller-library-results article p {
+  margin: 0;
+  color: #aebccd;
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.microcontroller-library-results article button {
+  justify-self: start;
+  min-height: 30px;
+}
+
+.microcontroller-library-results > p {
+  margin: 0;
+  color: #aebccd;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.microcontroller-ai-label {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 12px;
+  border: 1px solid rgba(136, 112, 220, 0.45);
+  border-radius: 9px;
+  color: #eee8ff;
+  background: rgba(99, 72, 168, 0.32);
+  font-size: 12px;
+}
+
+.microcontroller-alert,
+.microcontroller-error,
+.microcontroller-notice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  padding: 14px 16px;
+  border: 1px solid rgba(235, 181, 85, 0.35);
+  border-radius: 12px;
+  color: #f9ddb0;
+  background: rgba(118, 78, 20, 0.17);
+}
+
+.microcontroller-alert > div {
+  flex: 1;
+}
+
+.microcontroller-alert p {
+  margin: 4px 0 0;
+  color: #d3c3a7;
+  font-size: 12px;
+}
+
+.microcontroller-alert a {
+  flex: 0 0 auto;
+  border-color: transparent;
+  color: #f5d69c;
+  background: transparent;
+}
+
+.microcontroller-error {
+  border-color: rgba(248, 113, 113, 0.32);
+  color: #fecaca;
+  background: rgba(127, 29, 29, 0.22);
+}
+
+.microcontroller-notice {
+  border-color: rgba(74, 194, 146, 0.28);
+  color: #b7f4d8;
+  background: rgba(20, 98, 70, 0.19);
+}
+
+.microcontroller-muted,
+.microcontroller-hint,
+.microcontroller-sketch-path {
+  margin: 0;
+  color: #9eacbd;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.microcontroller-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(300px, 0.8fr);
+  align-items: start;
+  gap: 18px;
+}
+
+.microcontroller-editor,
+.microcontroller-card,
+.microcontroller-output {
+  min-width: 0;
+  border: 1px solid rgba(130, 153, 183, 0.2);
+  border-radius: 13px;
+  background: linear-gradient(155deg, rgba(24, 34, 49, 0.98), rgba(17, 24, 36, 0.98));
+}
+
+.microcontroller-editor,
+.microcontroller-card,
+.microcontroller-output {
+  padding: 16px;
+}
+
+.microcontroller-section-heading {
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.microcontroller-section-heading > div {
+  gap: 8px;
+  color: #85dcb8;
+}
+
+.microcontroller-section-heading h2 {
+  margin: 0;
+  color: #edf3fa;
+  font-size: 14px;
+}
+
+.microcontroller-section-heading > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #99adbf;
+  font-size: 11px;
+}
+
+.microcontroller-editor-actions,
+.microcontroller-inline-actions {
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.microcontroller-sketch-path {
+  margin-top: 15px;
+  padding: 8px 10px;
+  border: 1px solid rgba(148, 163, 184, 0.1);
+  border-bottom: 0;
+  border-radius: 8px 8px 0 0;
+  color: #8fa0b4;
+  background: #101721;
+  font-family: Consolas, "Cascadia Code", monospace;
+  font-size: 11px;
+  direction: ltr;
+  text-align: left;
+}
+
+.microcontroller-project-toolbar,
+.microcontroller-file-add {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.microcontroller-project-toolbar {
+  margin-top: 12px;
+}
+
+.microcontroller-project-picker {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: #9eacbd;
+  font-size: 11px;
+}
+
+.microcontroller-project-picker select,
+.microcontroller-new-project-name {
+  min-width: 150px;
+  min-height: 34px;
+  padding: 6px 9px;
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  border-radius: 7px;
+  outline: none;
+  color: #d5e2ef;
+  background: #101721;
+  font: inherit;
+  font-size: 11px;
+}
+
+.microcontroller-new-project-name {
+  width: 170px;
+}
+
+.microcontroller-file-add {
+  padding: 3px;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-radius: 8px;
+  background: rgba(12, 18, 26, 0.5);
+}
+
+.microcontroller-file-add > span {
+  padding-left: 5px;
+  color: #9eacbd;
+  font-size: 11px;
+}
+
+.microcontroller-file-add input,
+.microcontroller-project-toolbar select {
+  min-width: 120px;
+  min-height: 32px;
+  padding: 5px 8px;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-radius: 6px;
+  outline: none;
+  color: #d5e2ef;
+  background: #0e141d;
+  font: 11px "Cascadia Code", Consolas, monospace;
+}
+
+.microcontroller-file-input {
+  display: none;
+}
+
+.microcontroller-file-tabs {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  margin-top: 12px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+}
+
+.microcontroller-file-tabs button {
+  flex: 0 0 auto;
+  border-color: transparent;
+  border-radius: 7px 7px 0 0;
+  color: #9eacbd;
+  background: transparent;
+}
+
+.microcontroller-file-tabs button.active {
+  border-color: rgba(81, 194, 150, 0.4);
+  color: #b7f4d8;
+  background: rgba(20, 98, 70, 0.2);
+}
+
+.microcontroller-code .cm-editor {
+  min-height: 420px;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-radius: 0 0 8px 8px;
+  outline: none;
+  background: #0e141d;
+  font: 13px/1.7 "Cascadia Code", Consolas, monospace;
+  direction: ltr;
+  text-align: left;
+}
+
+.microcontroller-code .cm-editor.cm-focused {
+  border-color: rgba(81, 194, 150, 0.65);
+  box-shadow: 0 0 0 2px rgba(81, 194, 150, 0.12);
+}
+
+.microcontroller-code .cm-gutters {
+  border-right: 1px solid rgba(148, 163, 184, 0.12);
+  background: #101721;
+}
+
+.microcontroller-editor-status {
+  display: flex;
+  justify-content: flex-end;
+  gap: 16px;
+  padding: 6px 9px;
+  border: 1px solid rgba(148, 163, 184, 0.12);
+  border-top: 0;
+  border-radius: 0 0 7px 7px;
+  color: #91a2b6;
+  background: #101721;
+  font: 10px "Cascadia Code", Consolas, monospace;
+}
+
+.microcontroller-ai-panel {
+  display: grid;
+  gap: 10px;
+  margin-top: 18px;
+  padding: 14px;
+  border: 1px solid rgba(136, 112, 220, 0.28);
+  border-radius: 10px;
+  background: rgba(33, 27, 52, 0.3);
+}
+
+.microcontroller-ai-panel label {
+  display: grid;
+  gap: 6px;
+  color: #aebccd;
+  font-size: 11px;
+}
+
+.microcontroller-ai-panel select,
+.microcontroller-ai-prompt {
+  width: 100%;
+  min-height: 37px;
+  padding: 8px 10px;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  border-radius: 7px;
+  outline: none;
+  color: #e4edf7;
+  background: #101721;
+  font: inherit;
+  font-size: 12px;
+}
+
+.microcontroller-ai-prompt {
+  min-height: 76px;
+  resize: vertical;
+  line-height: 1.6;
+}
+
+.microcontroller-ai-proposal {
+  display: grid;
+  gap: 8px;
+  padding: 11px;
+  border: 1px solid rgba(81, 194, 150, 0.25);
+  border-radius: 8px;
+  background: rgba(12, 18, 26, 0.7);
+}
+
+.microcontroller-ai-proposal strong {
+  color: #b7f4d8;
+  font-size: 11px;
+}
+
+.microcontroller-ai-proposal p,
+.microcontroller-ai-markdown {
+  margin: 0;
+  color: #bbc8d6;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.microcontroller-ai-proposal pre {
+  max-height: 320px;
+  overflow: auto;
+  margin: 0;
+  padding: 10px;
+  border-radius: 7px;
+  color: #cbd9e8;
+  background: #0b1118;
+  font: 11px/1.6 "Cascadia Code", Consolas, monospace;
+  white-space: pre-wrap;
+  direction: ltr;
+}
+
+.microcontroller-hint {
+  margin-top: 11px;
+}
+
+.microcontroller-sidebar {
+  display: grid;
+  gap: 14px;
+}
+
+.microcontroller-card {
+  display: grid;
+  gap: 12px;
+}
+
+.microcontroller-platform-status {
+  display: grid;
+  gap: 8px;
+  padding: 11px;
+  border: 1px solid rgba(85, 211, 154, 0.25);
+  border-radius: 9px;
+  background: rgba(25, 136, 101, 0.08);
+}
+
+.microcontroller-platform-status.missing {
+  border-color: rgba(235, 181, 85, 0.38);
+  background: rgba(118, 78, 20, 0.12);
+}
+
+.microcontroller-platform-status strong {
+  color: #d7f4e7;
+  font-size: 11px;
+}
+
+.microcontroller-platform-status.missing strong {
+  color: #f9ddb0;
+}
+
+.microcontroller-platform-status p {
+  margin: 0;
+  color: #aebccd;
+  font-size: 10px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.microcontroller-platform-status code {
+  color: #dbe8f5;
+}
+
+.microcontroller-platform-status > div {
+  display: grid;
+  gap: 8px;
+}
+
+.microcontroller-card label {
+  display: grid;
+  gap: 6px;
+  color: #aebccd;
+  font-size: 11px;
+}
+
+.microcontroller-card input,
+.microcontroller-card select {
+  width: 100%;
+  min-width: 0;
+  min-height: 37px;
+  padding: 8px 10px;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  border-radius: 7px;
+  outline: none;
+  color: #e4edf7;
+  background: #101721;
+  font: inherit;
+  font-size: 12px;
+}
+
+.microcontroller-card input:focus,
+.microcontroller-card select:focus {
+  border-color: rgba(81, 194, 150, 0.65);
+}
+
+.microcontroller-card select option {
+  color: #e4edf7;
+  background: #101721;
+}
+
+.microcontroller-inline-actions > button {
+  flex: 1 1 110px;
+}
+
+.microcontroller-card .microcontroller-recovery-button {
+  border-color: rgba(235, 116, 116, 0.5);
+  color: #ffdada;
+  background: rgba(102, 39, 43, 0.62);
+}
+
+.microcontroller-card .microcontroller-recovery-button:hover:not(:disabled) {
+  border-color: rgba(255, 139, 139, 0.78);
+  background: rgba(126, 43, 48, 0.86);
+}
+
+.microcontroller-device-status {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  color: #96a7ba;
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.microcontroller-device-status > span {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: #d29d55;
+  box-shadow: 0 0 8px rgba(210, 157, 85, 0.45);
+}
+
+.microcontroller-device-status > span.connected {
+  background: #55d39a;
+  box-shadow: 0 0 8px rgba(85, 211, 154, 0.5);
+}
+
+.microcontroller-search {
+  display: flex;
+  gap: 6px;
+}
+
+.microcontroller-search input {
+  flex: 1;
+}
+
+.microcontroller-serial-output {
+  min-height: 100px;
+  max-height: 220px;
+  overflow: auto;
+  padding: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.13);
+  border-radius: 7px;
+  color: #b9cadb;
+  background: #0c121a;
+  font: 11px/1.6 Consolas, "Cascadia Code", monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  direction: ltr;
+  text-align: left;
+}
+
+.microcontroller-card .microcontroller-hint {
+  font-size: 10px;
+}
+
+.microcontroller-output pre,
+.microcontroller-terminal-output {
+  max-height: 320px;
+  overflow: auto;
+  margin: 13px 0 0;
+  padding: 14px;
+  border: 1px solid rgba(148, 163, 184, 0.13);
+  border-radius: 8px;
+  color: #c4d2e1;
+  background: #0c121a;
+  font: 12px/1.6 Consolas, "Cascadia Code", monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  direction: ltr;
+  text-align: left;
+}
+
+.microcontroller-terminal-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.microcontroller-terminal-controls label {
+  display: grid;
+  gap: 6px;
+  color: #aebbd0;
+  font-size: 11px;
+}
+
+.microcontroller-terminal-controls input {
+  width: 100%;
+  box-sizing: border-box;
+  height: 36px;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  border-radius: 7px;
+  outline: none;
+  color: #dce7f2;
+  background: #101721;
+  font: 12px Consolas, "Cascadia Code", monospace;
+  padding: 0 9px;
+}
+
+.microcontroller-terminal-presets,
+.microcontroller-terminal-history {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 8px;
+}
+
+.microcontroller-terminal-presets button,
+.microcontroller-terminal-history button {
+  flex: 0 1 auto;
+  font-size: 11px;
+}
+
+.microcontroller-terminal-history strong {
+  width: 100%;
+  color: #aebbd0;
+  font-size: 10px;
+}
+
+.microcontroller-spin {
+  animation: microcontroller-spin 1s linear infinite;
+}
+
+@keyframes microcontroller-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (max-width: 920px) {
+  .microcontroller-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .microcontroller-sidebar {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 620px) {
+  .microcontroller-header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .microcontroller-sidebar {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .microcontroller-editor {
+    padding: 12px;
+  }
+
+  .microcontroller-section-heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .microcontroller-code .cm-editor {
+    min-height: 380px;
+  }
+
+  .microcontroller-project-toolbar {
+    align-items: stretch;
+  }
+
+  .microcontroller-project-picker,
+  .microcontroller-project-picker select,
+  .microcontroller-new-project-name {
+    width: 100%;
+  }
+}

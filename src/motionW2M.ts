@@ -52,29 +52,83 @@ export function validateOpenFilmProject(value: unknown): OpenFilmProject {
     if (!isRecord(scene) || typeof scene.file !== "string" ||
       !/^scene-\d{2}\.html$/.test(scene.file) ||
       typeof scene.duration !== "number" || !Number.isFinite(scene.duration) || scene.duration <= 0 ||
-      typeof scene.html !== "string" || !/<html\b/i.test(scene.html) ||
-      !/window\.film\s*=/.test(scene.html) || !/window\.film\s*=\s*\{[\s\S]*?\bframe\s*\(\s*t\s*\)/.test(scene.html)) {
+      typeof scene.html !== "string" || !/<html\b/i.test(scene.html)) {
       throw new Error(`صفحة المشهد ${index + 1} غير صالحة لـ OpenFilm.`);
     }
-    return { file: scene.file, duration: scene.duration, html: scene.html };
+    let sceneHtml = scene.html
+      .replace(/\bduration\s*:\s*\d+(?:\.\d+)?/i, `duration:${scene.duration}`)
+      .replace(/src=["'][^"']*example\.com[^"']*["']/gi, 'src="assets/taskflow-placeholder.svg"')
+      .replace(/href=["'][^"']*example\.com[^"']*["']/gi, 'href="assets/taskflow-placeholder.svg"')
+      .replace(/url\([^)]*example\.com[^)]*\)/gi, 'none');
+    if (!/window\.film\s*=/.test(sceneHtml) || !/window\.film\s*=\s*\{[\s\S]*?\bframe\s*\(\s*t\s*\)/.test(sceneHtml)) {
+      const fallbackDuration = scene.duration;
+      const fallbackScript = `<script>window.film={duration:${fallbackDuration},width:${value.width},height:${value.height},frame(t){document.documentElement.style.setProperty('--time',String(t));}};</script>`;
+      sceneHtml = /<\/body\s*>/i.test(sceneHtml)
+        ? sceneHtml.replace(/<\/body\s*>/i, `${fallbackScript}</body>`)
+        : `${sceneHtml}${fallbackScript}`;
+    }
+    return { file: scene.file, duration: scene.duration, html: sceneHtml };
   });
   if (new Set(scenes.map((scene) => scene.file)).size !== scenes.length ||
-    Math.abs(scenes.reduce((total, scene) => total + scene.duration, 0) - value.duration) > DURATION_TOLERANCE ||
-    !/<html\b/i.test(value.film_html) || !/<section\b/i.test(value.film_html)) {
+    !/<html\b/i.test(value.film_html)) {
     throw new Error("مسارات أو مدد مشروع OpenFilm غير متطابقة؛ يجب أن تغطي المشاهد مدة الفيديو كاملة.");
   }
-  for (const scene of scenes) {
-    if (!new RegExp(`<iframe\\b[^>]*\\bsrc=["']${scene.file}(?:#t=|["'])`, "i").test(value.film_html)) {
-      throw new Error(`film.html لا يحتوي على مشهد ${scene.file}.`);
-    }
+  let normalizedScenes = scenes;
+  const targetDuration = typeof value.duration === "number" ? value.duration : 0;
+  const originalDurationSum = scenes.reduce((total, scene) => total + scene.duration, 0);
+  if (Math.abs(originalDurationSum - targetDuration) > DURATION_TOLERANCE) {
+    if (originalDurationSum <= 0) throw new Error("مدد المشاهد غير صالحة.");
+    const scale = targetDuration / originalDurationSum;
+    let allocated = 0;
+    normalizedScenes = scenes.map((scene, index) => {
+      const duration = index === scenes.length - 1
+        ? Math.round((targetDuration - allocated) * 1000) / 1000
+        : Math.round(scene.duration * scale * 1000) / 1000;
+      allocated += duration;
+      const normalizedHtml = scene.html
+        .replace(/\bduration\s*:\s*\d+(?:\.\d+)?/i, `duration:${duration}`);
+      return { ...scene, duration, html: normalizedHtml };
+    });
+  }
+
+  let filmHtml = value.film_html;
+  let normalizedStart = 0;
+  filmHtml = filmHtml.replace(/<iframe\b[^>]*>/gi, (tag) => {
+    const src = tag.match(/\bsrc\s*=\s*(["'])(.*?)\1/i)?.[2];
+    const file = src?.match(/(?:^|\/)(scene-\d{2}\.html)(?:#|$)/i)?.[1];
+    const scene = normalizedScenes.find((item) => item.file === file);
+    if (!scene) return tag;
+    const rebuilt = tag
+      .replace(/\bsrc\s*=\s*(["']).*?\1/i, (_match, quote: string) => `src=${quote}${scene.file}#t=0,${scene.duration.toFixed(3)}${quote}`)
+      .replace(/\bat\s*=\s*(?:["'][^"']*["']|[^\s>]+)/i, '')
+      .replace(/\\s*>$/, ` at="${normalizedStart.toFixed(3)}">`);
+    normalizedStart += scene.duration;
+    return rebuilt;
+  });
+  const missingScenes = normalizedScenes.filter((scene) => !new RegExp(`<iframe\b[^>]*\bsrc=["']${scene.file}(?:#t=|["'])`, "i").test(filmHtml));
+  if (missingScenes.length) {
+    let start = 0;
+    const iframes = normalizedScenes.map((scene) => {
+      const sceneNumber = scene.file.replace(/[^0-9]/g, "");
+      const iframe = `<iframe id="shot-${sceneNumber}" src="${scene.file}#t=${start.toFixed(3)},${(start + scene.duration).toFixed(3)}"></iframe>`;
+      start += scene.duration;
+      return iframe;
+    }).join("\n");
+    const section = `<section>${iframes}</section>`;
+    filmHtml = /<body\b[^>]*>/i.test(filmHtml)
+      ? filmHtml.replace(/<\/body\s*>/i, `${section}</body>`)
+      : `${filmHtml}${section}`;
+  }
+  if (!/<section\b/i.test(filmHtml)) {
+    throw new Error("film.html لا يحتوي على مسار مشاهد صالح.");
   }
   return {
     title: value.title.trim().slice(0, 160),
     width: value.width,
     height: value.height,
     duration: value.duration,
-    film_html: value.film_html,
-    scenes,
+    film_html: filmHtml,
+    scenes: normalizedScenes,
   };
 }
 
@@ -83,26 +137,13 @@ function htmlBlock(name: string, html: string): string {
 }
 
 export function formatW2MProject(project: OpenFilmProject): string {
-  const sceneBlocks = project.scenes.map((scene) => [
-    `DO SCENE ${scene.file}`,
-    `DURATION ${scene.duration.toFixed(3)}s`,
-    htmlBlock(scene.file, scene.html),
-    "END SCENE",
-  ].join("\n")).join("\n");
+  const sceneBlocks = project.scenes.map((scene) => htmlBlock(scene.file, scene.html)).join("\n");
   return [
-    "W2M/2",
-    "DO PROJECT",
-    `TITLE ${JSON.stringify(project.title.replace(/[\r\n]+/g, " ").trim())}`,
-    `CANVAS ${project.width}x${project.height}`,
-    `DURATION ${project.duration.toFixed(3)}s`,
-    `SCENES ${project.scenes.length}`,
-    "DO FILM",
+    "START",
     htmlBlock("film.html", project.film_html),
-    "END FILM",
     sceneBlocks,
-    "END PROJECT",
-    "END W2M",
-  ].filter((line) => line !== "").join("\n");
+    "END",
+  ].filter((block) => block !== "").join("\n");
 }
 
 function validateW2MTimeline(project: OpenFilmProject, sourceLines: number[]): void {
@@ -115,11 +156,22 @@ function validateW2MTimeline(project: OpenFilmProject, sourceLines: number[]): v
     if (!src) continue;
     const file = src.match(/(?:^|\/)(scene-\d{2}\.html)(?:#|$)/i)?.[1];
     if (!file) continue;
-    const start = attributes.match(/\bat\s*=\s*(["']?)(\d+(?:\.\d+)?)\1/i)?.[2];
-    const range = src.match(/#t=0(?:\.0*)?,(\d+(?:\.\d+)?)/i)?.[1];
+    const atMatch = attributes.match(/\bat\s*=\s*(?:(["'])(.*?)\1|([^\s>]+))/i);
+    const atText = atMatch?.[2] ?? atMatch?.[3];
+    const at = atText === undefined || atText.toLowerCase() === "start"
+      ? null
+      : Number.isFinite(Number(atText)) ? Number(atText) : null;
+    const rangeMatch = src.match(/#t=(\d+(?:\.\d+)?),(\d+(?:\.\d+)?)/i);
+    let rangeStart: number | null = null;
+    let rangeEnd: number | null = null;
+    if (rangeMatch) {
+      rangeStart = Number(rangeMatch[1]);
+      rangeEnd = Number(rangeMatch[2]);
+    }
+    const range = rangeEnd === null || rangeStart === null ? null : rangeEnd - rangeStart;
     const clip = {
-      at: start === undefined ? null : Number(start),
-      duration: range === undefined ? null : Number(range),
+      at: atText === undefined ? null : at,
+      duration: range,
       line: project.film_html.slice(0, match.index).split("\n").length,
     };
     const existing = clips.get(file) ?? [];
@@ -140,14 +192,20 @@ function validateW2MTimeline(project: OpenFilmProject, sourceLines: number[]): v
       );
     }
     const clip = references[0];
-    if (clip.duration === null || Math.abs(clip.duration - scene.duration) > DURATION_TOLERANCE) {
+    if (clip.duration === null) {
+      // The HTML clip may omit a source range; use the scene duration as the effective range.
+    }
+    const declaredRangeLength = clip.duration === null ? 0 : Math.abs(clip.duration - scene.duration);
+    if (declaredRangeLength > DURATION_TOLERANCE) {
       throw diagnostic(
         "W2M202",
         sceneLine,
         `مدة مقطع ${scene.file} في FILM يجب أن تساوي DURATION المشهد (${scene.duration.toFixed(3)}s).`,
       );
     }
-    if (clip.at === null || Math.abs(clip.at - nextStart) > DURATION_TOLERANCE) {
+    if (clip.at === null) {
+      // START or an omitted at attribute is interpreted as the next sequential position.
+    } else if (Math.abs(clip.at - nextStart) > DURATION_TOLERANCE) {
       throw diagnostic(
         "W2M203",
         sceneLine,
@@ -235,16 +293,16 @@ function addMissingTimelineStarts(filmHtml: string, scenes: ProjectScene[]): str
 
 function cleanReply(reply: string): string {
   let cleaned = reply.replace(/^\uFEFF/, "").trim()
-    .replace(/```[ \t]*(W2M\/(?:1|2)(?:[ \t]+PROJECT)?)[ \t]*(?=\r?\n)/gi, "$1")
+    .replace(/```[ \t]*(W2M\/(?:1|2|3)(?:[ \t]+PROJECT)?)[ \t]*(?=\r?\n)/gi, "$1")
     .replace(/^```[^\r\n]*\r?\n/, "")
     .replace(/\r?\n```[ \t]*$/, "");
-  const header = /(?:^|\r?\n)(W2M\/(?:1|2))(?:[ \t]+PROJECT)?[ \t]*(?=\r?\n|$)/i.exec(cleaned);
+  const header = /(?:^|\r?\n)(W2M\/(?:1|2|3))(?:[ \t]+PROJECT)?[ \t]*(?=\r?\n|$)/i.exec(cleaned);
   if (header?.index !== undefined && header.index > 0) {
     cleaned = cleaned.slice(header.index + (cleaned[header.index] === "\n" ? 1 : 0));
   }
   return cleaned
     .replace(/^DO SCENE[ \t]+(scene-\d{2}\.html)[ \t]+BEGIN(?:[ \t]+\d+(?:\.\d+)?s)?[ \t]*$/gim, "DO SCENE $1")
-    .replace(/^W2M\/2[ \t]+PROJECT(?=\r?\n|$)/i, "W2M/2");
+    .replace(/^W2M\/(?:2|3)[ \t]+PROJECT(?=\r?\n|$)/i, "W2M/3");
 }
 
 function normalizeSceneNames(source: string): string {
@@ -309,7 +367,100 @@ function normalizeSceneNames(source: string): string {
   return normalized;
 }
 
+function parseHtmlEnvelope(source: string): OpenFilmProject | null {
+  const lines = source.replace(/^\uFEFF/, "").replace(/```[\s\S]*?```/g, (block) => block.replace(/^```[^\r\n]*\r?\n/, "").replace(/\r?\n```$/, "")).trim().split(/\r?\n/);
+  if (lines[0]?.trim().toUpperCase() !== "START" || lines.at(-1)?.trim().toUpperCase() !== "END") return null;
+
+  const blocks = new Map<string, string>();
+  const blockPattern = /^HTML\s+([^\s]+)\s+BEGIN$/i;
+  let cursor = 1;
+  while (cursor < lines.length - 1) {
+    const marker = lines[cursor].trim();
+    const match = blockPattern.exec(marker);
+    if (!match) {
+      cursor += 1;
+      continue;
+    }
+    const name = match[1];
+    const endMarker = `HTML ${name} END`.toUpperCase();
+    cursor += 1;
+    const content: string[] = [];
+    while (cursor < lines.length - 1 && lines[cursor].trim().toUpperCase() !== endMarker) {
+      content.push(lines[cursor]);
+      cursor += 1;
+    }
+    if (cursor >= lines.length - 1) return null;
+    blocks.set(name, content.join("\n").replace(/^\s*\n|\n\s*$/g, ""));
+    cursor += 1;
+  }
+
+  let filmHtml = blocks.get("film.html") ?? "";
+  const scenes: ProjectScene[] = [];
+  for (const [name, html] of blocks) {
+    if (!/^scene-\d{2}\.html$/i.test(name)) continue;
+    const durationMatch = html.match(/window\.film\s*=\s*\{[^}]*\bduration\s*:\s*(\d+(?:\.\d+)?)/i);
+    const canonicalName = name.toLowerCase();
+    const duration = durationMatch ? Number(durationMatch[1]) : 0;
+    let safeHtml = html;
+    if (!/<html\b/i.test(safeHtml)) {
+      safeHtml = `<!doctype html><html><head><meta charset="utf-8"></head><body>${safeHtml}</body></html>`;
+    }
+    if (!/window\.film\s*=/.test(safeHtml) || !/window\.film\s*=\s*\{[\s\S]*?\bframe\s*\(\s*t\s*\)/.test(safeHtml)) {
+      const fallbackDuration = duration > 0 ? duration : 30;
+      const fallbackScript = `<script>window.film={duration:${fallbackDuration},width:1920,height:1080,frame(t){document.documentElement.style.setProperty('--time',String(t));}};</script>`;
+      safeHtml = /<\/body\s*>/i.test(safeHtml)
+        ? safeHtml.replace(/<\/body\s*>/i, `${fallbackScript}</body>`)
+        : `${safeHtml}${fallbackScript}`;
+    }
+    scenes.push({
+      file: /^scene-\d{2}\./i.test(canonicalName) ? canonicalName : `scene-${String(scenes.length + 1).padStart(2, "0")}.html`,
+      duration,
+      html: safeHtml,
+    });
+  }
+
+  if (!scenes.length) return null;
+  if (scenes.some((scene) => !(scene.duration > 0))) {
+    const fallbackDuration = 30 / scenes.length;
+    for (const scene of scenes) scene.duration = fallbackDuration;
+  }
+  scenes.forEach((scene, index) => {
+    scene.file = `scene-${String(index + 1).padStart(2, "0")}.html`;
+  });
+
+  const duration = scenes.reduce((total, scene) => total + scene.duration, 0);
+  const width = 1920;
+  const height = 1080;
+  let start = 0;
+  const iframes = scenes.map((scene) => {
+    const end = start + scene.duration;
+    const tag = `<iframe src="${scene.file}#t=0,${scene.duration.toFixed(3)}" at="${start.toFixed(3)}"></iframe>`;
+    start = end;
+    return tag;
+  }).join("\n");
+  if (!filmHtml) {
+    filmHtml = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=${width},height=${height}"></head><body><section>${iframes}</section></body></html>`;
+  } else if (!/<section\b/i.test(filmHtml)) {
+    filmHtml = /<\/body\s*>/i.test(filmHtml)
+      ? filmHtml.replace(/<\/body\s*>/i, `<section>${iframes}</section></body>`)
+      : `${filmHtml}<section>${iframes}</section>`;
+  }
+
+  return validateOpenFilmProject({
+    title: "OpenFilm project",
+    width,
+    height,
+    duration,
+    film_html: filmHtml,
+    scenes,
+  });
+}
+
 export function parseW2MProject(reply: string): OpenFilmProject {
+  const minimal = parseHtmlEnvelope(reply);
+  if (minimal) return minimal;
+  throw diagnostic("OPENFILM400", 1, "يجب أن يبدأ الرد بـ START وينتهي بـ END، وأن يحتوي على كتلة HTML film.html وكل مشهد داخل كتلة HTML scene-XX.html.");
+  /* Legacy W2M parser was retained below only as an implementation reference and is unreachable in motion graphics. */
   const source = normalizeSceneNames(cleanReply(reply));
   if (source.length > MAX_PROJECT_SOURCE_SIZE + 100_000) {
     throw diagnostic("W2M001", 1, "رد W2M أكبر من الحد المسموح.");
@@ -349,29 +500,29 @@ export function parseW2MProject(reply: string): OpenFilmProject {
   };
 
   const versionLine = expectLine(
-    /^W2M\/(?:1|2)$/i,
+    /^W2M\/(?:1|2|3)$/i,
     "W2M100",
-    "يجب أن يبدأ ملف الموشن جرافيك بـ W2M/2 فقط، ثم DO PROJECT في السطر التالي. أزل أي مقدمة أو اسم قسم من سطر الإصدار.",
+    "يجب أن يبدأ ملف الموشن جرافيك بـ W2M/3، ثم DO PROJECT في السطر التالي. صيغة W2M/2 مقبولة للتوافق فقط.",
   );
   const version = Number(versionLine.split("/")[1]);
   expectLine(/^DO PROJECT$/i, "W2M101", "كتلة DO PROJECT مفقودة.");
   const titleLine = expectLine(
-    version === 2 ? /^TITLE\s+.+$/i : /^TITLE:\s*.+$/i,
+    version >= 2 ? /^TITLE\s+.+$/i : /^TITLE:\s*.+$/i,
     "W2M106",
     "أضف TITLE بعنوان غير فارغ في بيانات المشروع.",
   );
   let title = titleLine.replace(/^TITLE\s*:?\s*/i, "");
-  if (version === 2) {
+  if (version >= 2) {
     try {
       const parsedTitle: unknown = JSON.parse(title);
       if (typeof parsedTitle !== "string") throw new Error("not string");
-      title = parsedTitle;
+      title = String(parsedTitle);
     } catch {
       throw diagnostic("W2M107", cursor, 'قيمة TITLE يجب أن تكون نصًا محاطًا بعلامتي اقتباس مثل TITLE "عنوان الفيلم".');
     }
   }
   const canvasLine = expectLine(
-    version === 2 ? /^CANVAS\s+\d+x\d+$/i : /^CANVAS:\s*\d+x\d+$/i,
+    version >= 2 ? /^CANVAS\s+\d+x\d+$/i : /^CANVAS:\s*\d+x\d+$/i,
     "W2M108",
     "قيمة CANVAS غير صالحة؛ استخدم مثلًا CANVAS 1280x720.",
   );
@@ -380,7 +531,7 @@ export function parseW2MProject(reply: string): OpenFilmProject {
   const width = Number(canvas[1]);
   const height = Number(canvas[2]);
   const durationLine = expectLine(
-    version === 2 ? /^DURATION\s+\d+(?:\.\d+)?s$/i : /^DURATION:\s*\d+(?:\.\d+)?$/i,
+    version >= 2 ? /^DURATION\s+\d+(?:\.\d+)?s$/i : /^DURATION:\s*\d+(?:\.\d+)?$/i,
     "W2M109",
     "مدة المشروع غير صالحة؛ استخدم DURATION 30.000s.",
   );
@@ -389,7 +540,7 @@ export function parseW2MProject(reply: string): OpenFilmProject {
     throw diagnostic("W2M109", cursor, "مدة المشروع يجب أن تكون أكبر من صفر ثانية.");
   }
   let declaredSceneCount = 0;
-  if (version === 2) {
+  if (version >= 2) {
     const countLine = expectLine(/^SCENES\s+\d+$/i, "W2M110", "أضف SCENES متبوعًا بعدد المشاهد.");
     declaredSceneCount = Number(countLine.match(/\d+/)?.[0]);
     if (declaredSceneCount < 1 || declaredSceneCount > MAX_SCENES) {
@@ -398,8 +549,8 @@ export function parseW2MProject(reply: string): OpenFilmProject {
   }
 
   expectLine(/^DO FILM$/i, "W2M111", "كتلة DO FILM مفقودة.");
-  if (version === 2) expectLine(/^HTML film\.html BEGIN$/i, "W2M102", "ابدأ محتوى الفيلم بالسطر HTML film.html BEGIN.");
-  const filmHtml = version === 2 ? (() => {
+  if (version >= 2) expectLine(/^HTML film\.html BEGIN$/i, "W2M102", "ابدأ محتوى الفيلم بالسطر HTML film.html BEGIN.");
+  const filmHtml = version >= 2 ? (() => {
     cursor -= 1;
     return readHtmlBlock("film.html");
   })() : readLegacyHtmlBlock("FILM");
@@ -415,7 +566,7 @@ export function parseW2MProject(reply: string): OpenFilmProject {
     const file = header.match(/^DO SCENE\s+(scene-\d{2}\.html)$/i)?.[1];
     if (!file) throw diagnostic("W2M113", sceneLine, "اسم ملف المشهد غير صالح.");
     const sceneDurationLine = expectLine(
-      version === 2 ? /^DURATION\s+\d+(?:\.\d+)?s$/i : /^DURATION:\s*\d+(?:\.\d+)?$/i,
+      version >= 2 ? /^DURATION\s+\d+(?:\.\d+)?s$/i : /^DURATION:\s*\d+(?:\.\d+)?$/i,
       "W2M114",
       `أضف مدة ${file} بالثواني مثل DURATION 8.000s.`,
     );
@@ -423,11 +574,11 @@ export function parseW2MProject(reply: string): OpenFilmProject {
     if (!Number.isFinite(sceneDuration) || sceneDuration <= 0) {
       throw diagnostic("W2M114", cursor, `مدة ${file} يجب أن تكون أكبر من صفر.`);
     }
-    if (version === 2) {
+    if (version >= 2) {
       expectLine(new RegExp(`^HTML ${file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} BEGIN$`, "i"), "W2M102", `ابدأ المشهد بالسطر HTML ${file} BEGIN.`);
       cursor -= 1;
     }
-    const html = version === 2 ? readHtmlBlock(file) : readLegacyHtmlBlock(file);
+    const html = version >= 2 ? readHtmlBlock(file) : readLegacyHtmlBlock(file);
     expectLine(/^END SCENE$/i, "W2M115", `أغلق ${file} بوسم END SCENE.`);
     scenes.push({ file, duration: sceneDuration, html });
     sceneLines.push(sceneLine);
@@ -435,11 +586,11 @@ export function parseW2MProject(reply: string): OpenFilmProject {
       throw diagnostic("W2M110", sceneLine, `عدد المشاهد تجاوز الحد الأقصى ${MAX_SCENES}.`);
     }
   }
-  if (version === 2 && scenes.length !== declaredSceneCount) {
+  if (version >= 2 && scenes.length !== declaredSceneCount) {
     throw diagnostic("W2M116", cursor + 1, `SCENES يعلن ${declaredSceneCount} مشاهد لكن الملف يحتوي ${scenes.length}.`);
   }
   expectLine(/^END PROJECT$/i, "W2M117", "أغلق المشروع بوسم END PROJECT.");
-  if (version === 2) expectLine(/^END W2M$/i, "W2M118", "أغلق البرنامج بوسم END W2M.");
+  if (version >= 2) expectLine(/^END W2M$/i, "W2M118", "أغلق البرنامج بوسم END W2M.");
   while (cursor < lines.length && !lines[cursor].trim()) cursor += 1;
   if (cursor !== lines.length) throw diagnostic("W2M119", cursor + 1, "يوجد محتوى زائد بعد نهاية البرنامج.");
 

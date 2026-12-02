@@ -14,13 +14,13 @@ export type W2MDesignAction = Record<string, string | number>;
 export type W2MDesign = { title: string; actions: W2MDesignAction[] };
 
 function fail(section: string, line: number, message: string): never {
-  throw new Error(`W2M/2 ${section} (سطر ${line}): ${message}`);
+  throw new Error(`W2M/3 ${section} (سطر ${line}): ${message}`);
 }
 
 function sourceLines(source: string, section: string): string[] {
   let cleaned = source.replace(/^\uFEFF/, "").trim()
     .replace(/\r?\n```[ \t]*$/, "");
-  const header = new RegExp(`(?:^|\\r?\\n)(W2M/2 ${section})[ \\t]*(?=\\r?\\n|$)`, "i").exec(cleaned);
+  const header = new RegExp(`(?:^|\\r?\\n)(W2M/(?:2|3) ${section})[ \\t]*(?=\\r?\\n|$)`, "i").exec(cleaned);
   if (header?.index !== undefined) {
     const headerOffset = header[0].lastIndexOf(header[1]);
     cleaned = cleaned.slice(header.index + headerOffset);
@@ -28,8 +28,8 @@ function sourceLines(source: string, section: string): string[] {
     cleaned = cleaned.replace(/^```[^\r\n]*\r?\n/, "");
   }
   const lines = cleaned.split(/\r?\n/);
-  if (lines[0]?.trim() !== `W2M/2 ${section}`) {
-    fail(section, 1, `يجب أن يبدأ الملف بـ W2M/2 ${section}.`);
+  if (!/^W2M\/(?:2|3) [A-Z]+$/i.test(lines[0]?.trim() ?? "") || lines[0]?.trim().toUpperCase() !== `W2M/3 ${section}`.toUpperCase() && lines[0]?.trim().toUpperCase() !== `W2M/2 ${section}`.toUpperCase()) {
+    fail(section, 1, `يجب أن يبدأ الملف بـ W2M/3 ${section} أو بصيغة W2M/2 المتوافقة.`);
   }
   if (lines.length > 20_000 || cleaned.length > 900_000) fail(section, 1, "تجاوز الملف الحد الأقصى.");
   return lines;
@@ -207,7 +207,7 @@ export function parseW2MPlan(source: string): W2MPlan {
 
 export function formatW2MPlan(plan: W2MPlan): string {
   const records = [
-    "W2M/2 PLAN",
+    "W2M/3 PLAN",
     `TITLE ${JSON.stringify(plan.title)}`,
     `UNITS ${plan.units}`,
     ...plan.walls.map((wall) =>

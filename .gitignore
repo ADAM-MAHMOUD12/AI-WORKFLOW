@@ -42,3 +42,5 @@ theia-app/gen-esbuild.*.mjs
 
 # Local checkout used to inspect the live GitHub marketplace
 marketplace-repository/
+.vercel
+.env*

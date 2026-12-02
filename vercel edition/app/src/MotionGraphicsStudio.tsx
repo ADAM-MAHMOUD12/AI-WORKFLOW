@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Clapperboard, Code2, Download, ExternalLink, Headphones, ImagePlus, LoaderCircle, Mic, Search, Sparkles, Square, Trash2, Upload, Video, WandSparkles } from "lucide-react";
-import { API_BASE, IS_HOSTED_DEPLOYMENT, deviceApiFetch as apiFetch, deliverArtifactToTelegram, sanitizeArtifactFilename } from "./api";
+import { API_BASE, IS_HOSTED_DEPLOYMENT, apiFetch, deliverArtifactToTelegram, sanitizeArtifactFilename } from "./api";
+import { imageCapability } from "./visionCapability";
 import "./MotionGraphicsStudio.css";
 import { useLanguage, translate } from "./localization";
 import {
@@ -36,8 +37,6 @@ type VideoReference = {
   fileName: string;
   frames: string[];
   duration: number;
-  visualDescriptions: string[];
-  analysisWarning?: string;
 };
 type AudioAnalysis = { has_voiceover: boolean; duration: number | null; quiet_spans: Array<{ start: number; end: number }> };
 type ImageInputSupport = "yes" | "no" | "unknown";
@@ -148,47 +147,13 @@ async function extractVideoReference(file: File): Promise<VideoReference> {
       context.drawImage(video, 0, 0, canvas.width, canvas.height);
       frames.push(canvas.toDataURL("image/jpeg", 0.76));
     }
-    return { fileName: file.name, frames, duration: video.duration, visualDescriptions: [] };
+    return { fileName: file.name, frames, duration: video.duration };
   } finally {
     video.pause();
     video.removeAttribute("src");
     video.load();
     URL.revokeObjectURL(url);
   }
-}
-
-async function analyzeFramesWithFlorence(frames: string[]): Promise<string[]> {
-  const statusResponse = await apiFetch(`${API_BASE}/api/w2m/vision/status`);
-  if (!statusResponse.ok) throw new Error("تعذّر معرفة حالة Florence-2 المحلي.");
-  const status: unknown = await statusResponse.json();
-  if (!isRecord(status) || status.installed !== true) return [];
-  const descriptions: string[] = [];
-  for (const [index, image] of frames.entries()) {
-    const response = await apiFetch(`${API_BASE}/api/w2m/vision/analyze`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ image, mode: "caption" }),
-    });
-    const result: unknown = await response.json().catch(() => null);
-    if (!response.ok || !isRecord(result) || typeof result.caption !== "string" ||
-      result.local_only !== true) {
-      throw new Error(isRecord(result) && typeof result.detail === "string"
-        ? result.detail
-        : `تعذّر تحليل اللقطة ${index + 1} محليًا باستخدام Florence-2.`);
-    }
-    descriptions.push(`اللقطة ${index + 1}: ${result.caption.trim()}`);
-  }
-  return descriptions;
-}
-
-async function describeVideoReference(file: File): Promise<VideoReference> {
-  const reference = await extractVideoReference(file);
-  try {
-    reference.visualDescriptions = await analyzeFramesWithFlorence(reference.frames);
-  } catch (reason) {
-    reference.analysisWarning = reason instanceof Error ? reason.message : "تعذّر تحليل لقطات الفيديو عبر Florence-2.";
-  }
-  return reference;
 }
 
 function starterProject(title: string, duration: number, width: number, height: number): OpenFilmProject {
@@ -235,7 +200,6 @@ function projectPrompt(
   voiceoverDuration?: number,
   audioAnalysis?: AudioAnalysis,
   videoReference?: VideoReference,
-  characterDescriptions: string[] = [],
   attachReferenceImages = true,
   productionType: ProductionType = "cartoon",
   aspectRatio: MotionAspectRatio = "16:9",
@@ -283,17 +247,13 @@ Design a clear visual arc with a striking opening, varied purposeful shots, smoo
 When the image catalog is provided, use relevant real photographs from it in the film. Copy each chosen image URL exactly into the scene HTML and preserve its descriptive alt text. Never invent image URLs or filenames, never reference an unprovided assets/* path, and never leave an <img> without a valid supplied URL. If no suitable catalog image is available, create an intentional vector/CSS illustration rather than a broken image placeholder. Keep image subjects large enough to read clearly and integrate them into the composition.
 Every visible DOM layer must be individually editable and have a descriptive id. window.film.frame(t) must be deterministic and set the complete visual state for that exact time. Do not use CSS animation/keyframes, transitions, timers, requestAnimationFrame, random values, autoplay, external scripts or libraries; calculate motion directly from t. Keep scene source self-contained. Do not draw captions or transcript text. Put all sound in film.html tracks, not inside scene pages. The scene durations must sum to the full project/audio duration, within 0.1 seconds. HTML blocks must be complete documents with the exact matching HTML BEGIN/END names. Output the complete W2M/2 program only.`;
   const mediaContext = mediaList.length
-    ? `\n\nVerified Wikimedia image catalog. These URLs are available through this computer's local image proxy. Use the exact URL verbatim for each photo you include; do not replace it with a guessed filename or a different URL. On every catalog image <img>, preserve its source, credit, and license in data-commons-source, data-commons-credit, and data-commons-license attributes:\n${JSON.stringify(mediaList)}`
+    ? `\n\nVerified Wikimedia image catalog. These URLs are available through TaskFlow's image proxy. Use the exact URL verbatim for each photo you include; do not replace it with a guessed filename or a different URL. On every catalog image <img>, preserve its source, credit, and license in data-commons-source, data-commons-credit, and data-commons-license attributes:\n${JSON.stringify(mediaList)}`
     : "";
   const referenceContext = videoReference
-    ? `\n\nThe user's visual reference "${videoReference.fileName}" is ${videoReference.duration.toFixed(1)} seconds long. ${videoReference.visualDescriptions.length
-      ? `Florence-2 analyzed these sampled frames locally: ${videoReference.visualDescriptions.join(" | ")}.`
-      : ""} ${attachReferenceImages
-      ? "Reference images may be attached alongside character images. Use them only for visual direction; create original scenes and do not reproduce the reference's subject, wording, screenshots, or exact layouts."
-      : "The selected provider does not accept image input, so use only the local Florence-2 descriptions above; the sampled images and source video are not sent."}`
+    ? `\n\nThe user's visual reference "${videoReference.fileName}" is ${videoReference.duration.toFixed(1)} seconds long. Three sampled frames are attached only when the selected provider accepts image input; use them for visual direction without copying the reference's subject, wording, screenshots, or exact layouts.`
     : "";
-  const characterContext = characterDescriptions.length
-    ? `\n\nUser-provided character reference photos analyzed locally: ${characterDescriptions.join(" | ")}. Keep recurring character traits consistent from scene to scene; create original editable artwork inspired by these descriptions.`
+  const characterContext = attachReferenceImages
+    ? "\n\nUse attached user-provided reference images only as visual direction. Keep recurring character traits consistent and create original editable artwork inspired by them."
     : "";
   const audioContext = audioAnalysis?.has_voiceover
     ? `\n\nLocal voiceover timing analysis: audio duration ${audioAnalysis.duration?.toFixed(2) ?? voiceoverDuration?.toFixed(2) ?? "unknown"} seconds. Detected low-volume intervals (seconds): ${JSON.stringify(audioAnalysis.quiet_spans)}. The audio itself is not included in this AI request. Use the supplied intervals as concrete editing cues: place a scene transition, visual hold, or clear beat near meaningful pauses without cutting off narration; group adjacent pauses instead of making awkward rapid cuts. These are acoustic silence estimates, not speech recognition; background music can mask spoken pauses. Preserve the full audio duration exactly.`
@@ -640,13 +600,9 @@ export default function MotionGraphicsStudio({
     setProcessingVideoReference(true);
     setError("");
     try {
-      const reference = await describeVideoReference(file);
+      const reference = await extractVideoReference(file);
       setVideoReference(reference);
-      setNotice(reference.visualDescriptions.length
-        ? "حلّل Florence-2 اللقطات محليًا. لا يُرفع الفيديو؛ تُرسل الصور الثابتة للمزوّد فقط إذا كان يدعم الصور."
-        : reference.analysisWarning
-          ? `استُخرجت اللقطات محليًا، لكن تعذّر تحليلها بـ Florence-2: ${reference.analysisWarning}`
-          : "استُخرجت 3 لقطات محليًا. لم يُنزّل Florence-2 بعد؛ الفيديو نفسه لا يُرفع.");
+      setNotice("استُخرجت 3 لقطات في المتصفح. لا يُرفع الفيديو؛ تُرسل اللقطات الثابتة إلى المزوّد المختار عند دعم الصور.");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "تعذر تجهيز الفيديو المرجعي.");
     } finally {
@@ -842,30 +798,33 @@ export default function MotionGraphicsStudio({
         // Keep the compiler-guided provider repair for programs that remain invalid.
       }
     }
-    const requestProviderId = continuation?.providerId ?? providerId;
+    let requestProviderId = continuation?.providerId ?? providerId;
     let activeProjectId = projectId;
     let message = continuation?.repairPrompt ?? continuation?.message ?? "";
     let repairPrompt = continuation?.repairPrompt;
     let compileFailure: string | null = null;
-    const attachReferenceImages = providerImageSupport !== "no";
-    let characterDescriptions: string[] = [];
-    let requestImages = continuation?.images ?? (attachReferenceImages
-      ? [...characterReferences.map((reference) => reference.dataUrl), ...(videoReference?.frames ?? [])].slice(0, 3)
-      : []);
+    const requestImages = continuation?.images ?? [
+      ...characterReferences.map((reference) => reference.dataUrl),
+      ...(videoReference?.frames ?? []),
+    ].slice(0, 3);
     const updateLog = (number: number, patch: Partial<AiResponseLog>) => {
       setAiResponses((current) => current.map((entry) => entry.attempt === number ? { ...entry, ...patch } : entry));
     };
 
     try {
       setProgress("يفتح مشروع OpenFilm الحقيقي ويقرأ نسخته الحالية...");
-      if (characterReferences.length && !attachReferenceImages) {
-        characterDescriptions = await analyzeFramesWithFlorence(characterReferences.map((reference) => reference.dataUrl));
-        if (!characterDescriptions.length) {
-          throw new Error("المزوّد لا يدعم الصور، ولم يُحلّل Florence-2 صور الشخصيات. ثبّت النموذج المحلي ثم أعد المحاولة.");
+      const currentProvider = providers.find((item) => item.id === requestProviderId);
+      const currentImageCapability = requestProviderId === providerId && providerImageSupport !== "unknown"
+        ? providerImageSupport
+        : currentProvider ? imageCapability(currentProvider.model) : "unknown";
+      if (requestImages.length && currentImageCapability === "no") {
+        const visionProvider = providers.find((item) =>
+          item.id !== requestProviderId && imageCapability(item.model) === "yes");
+        if (!visionProvider) {
+          throw new Error("المزوّد المختار لا يدعم الصور المرجعية. أضف مزوّدًا ونموذجًا يدعمان إدخال الصور لإكمال التحليل البصري عبر الإنترنت.");
         }
-      }
-      if (videoReference && !attachReferenceImages && !videoReference.visualDescriptions.length) {
-        throw new Error("هذا المزوّد لا يدعم الصور، كما أن Florence-2 المحلي لم يُحلّل الفيديو. نزّل نموذج Florence-2 من استوديو التصميم ثم أعد إرفاق الفيديو.");
+        requestProviderId = visionProvider.id;
+        setNotice(`المزوّد المختار لا يقبل الصور؛ سيُستخدم ${visionProvider.name} لتحليلها عبر الإنترنت.`);
       }
       if (!activeProjectId) {
         const opened = await openNewProject(voiceover?.duration ?? requestedDuration);
@@ -882,7 +841,6 @@ export default function MotionGraphicsStudio({
         voiceover?.duration,
         audioAnalysis,
         videoReference ?? undefined,
-        characterDescriptions,
         requestImages.length > 0,
         productionType,
         aspectRatio,
@@ -913,39 +871,13 @@ export default function MotionGraphicsStudio({
             message: messageText,
             images,
             system_prompt: `You are a senior motion-graphics director and OpenFilm project editor. Treat W2M/2 as a strict programming language with a fixed grammar. ${requestImages.length
-              ? "Study attached reference frames as visual direction, not content to copy."
-              : "Use any local Florence-2 frame descriptions in the message as visual direction."} Create original, highly art-directed scenes directly in the supplied OpenFilm project, follow its timeline and window.film.frame(t) protocol exactly, use local low-volume voiceover timing notes to pace visual beats, and return only a complete W2M/2 program. If asked to repair compiler diagnostics, fix every listed diagnostic and return the entire corrected program, not a patch or explanation.`,
+              ? "Study attached reference images as visual direction, not content to copy."
+              : "No reference images are attached."} Create original, highly art-directed scenes directly in the supplied OpenFilm project, follow its timeline and window.film.frame(t) protocol exactly, use local low-volume voiceover timing notes to pace visual beats, and return only a complete W2M/2 program. If asked to repair compiler diagnostics, fix every listed diagnostic and return the entire corrected program, not a patch or explanation.`,
             temperature: 0.7,
             max_tokens: 12000,
           }),
         });
-        let response = await sendPrompt(prompt, requestImages);
-        if (!response.ok && requestImages.length &&
-          [400, 415, 422].includes(response.status)) {
-          const firstFailure = await response.text();
-          try {
-            if (!characterDescriptions.length && characterReferences.length) {
-              characterDescriptions = await analyzeFramesWithFlorence(characterReferences.map((reference) => reference.dataUrl));
-            }
-            const localDescriptions = [
-              ...(videoReference?.visualDescriptions ?? []),
-              ...characterDescriptions,
-            ];
-            if (localDescriptions.length) {
-              const fallbackContext = `The provider rejected image input. Use only these locally generated Florence-2 descriptions; no image data is attached:\n${localDescriptions.join("\n")}`;
-              requestImages = [];
-              message = `${message}\n\n${fallbackContext}`;
-              setNotice("لم يقبل المزوّد الصور؛ أُعيد الطلب باستخدام أوصاف Florence-2 المحلية فقط.");
-              response = await sendPrompt(`${prompt}\n\n${fallbackContext}`, requestImages);
-              if (!response.ok || !response.body) {
-                const detail = await response.text();
-                throw new Error(`تعذر الاتصال بمزوّد AI (${response.status}): ${detail.slice(0, 500)}. الرد الأول: ${firstFailure.slice(0, 240)}`);
-              }
-            }
-          } catch (reason) {
-            if (requestImages.length) throw reason;
-          }
-        }
+        const response = await sendPrompt(prompt, requestImages);
         if (!response.ok || !response.body) {
           const detail = await response.text();
           throw new Error(`تعذر الاتصال بمزوّد AI (${response.status}): ${detail.slice(0, 500)}`);
@@ -1190,9 +1122,7 @@ export default function MotionGraphicsStudio({
                 </button>
               </article>)}
             </div>}
-            <small>{providerImageSupport === "no"
-              ? translate("يحلل Florence-2 الصور محليًا؛ لا تُرسل ملفات الصور لهذا المزوّد.", language)
-              : translate("تُرسل صور التوجيه إلى مزوّد AI المختار لتوليد المشاهد؛ لا تُرفع إلى مكتبة عامة.", language)}</small>
+            <small>            {translate("تُرسل صور التوجيه إلى مزوّد AI المختار للتحليل وتوليد المشاهد؛ لا تُرفع إلى مكتبة عامة.", language)}</small>
           </section>
           <label><span>{project ? translate("طلب تعديل المشروع المفتوح", language) : translate("فكرة الفيلم", language)}</span>
             <textarea value={topic} onChange={(event) => setTopic(event.target.value)} rows={5}
@@ -1210,10 +1140,8 @@ export default function MotionGraphicsStudio({
           </label>
           {videoReference && <small className="motion-reference-note">
             {providerImageSupport === "no"
-              ? translate("هذا المزوّد لا يقبل الصور؛ يُرسل إليه وصف Florence-2 المستخرج محليًا فقط. لا يُرفع الفيديو.", language)
-              : videoReference.visualDescriptions.length
-                ? translate("حلّل Florence-2 اللقطات محليًا. لا يُرفع الفيديو؛ تُرسل الصور الثابتة فقط للمزوّد إذا كان يدعمها.", language)
-                : translate("لا يُرفع الفيديو الكامل؛ تُرسل اللقطات الثابتة للمزوّد عند دعمه للصور.", language)}
+              ? translate("المزوّد المختار لا يدعم الصور؛ اختر نموذجًا يقبل الصور لتحليل هذه اللقطات. لا يُرفع الفيديو الكامل.", language)
+              : translate("لا يُرفع الفيديو الكامل؛ تُرسل اللقطات الثابتة إلى المزوّد المختار لدعم التحليل البصري.", language)}
           </small>}
           <div className="motion-assets">
             <div className="motion-assets-heading">

@@ -7,6 +7,7 @@ import {
   Building2,
   Clapperboard,
   Code2,
+  Cpu,
   Film,
   Download,
   Eye,
@@ -17,12 +18,14 @@ import {
   LoaderCircle,
   MessageCircle,
   Mic,
+  PlugZap,
   Plus,
   Rotate3D,
   Settings2,
   Sparkles,
   Target,
   Table2,
+  Trash2,
   Workflow,
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
@@ -50,6 +53,9 @@ import SVGLogoStudio from "./SVGLogoStudio";
 import ArchitecturalPlanStudio from "./ArchitecturalPlanStudio";
 import MotionGraphicsStudio from "./MotionGraphicsStudio";
 import ProgrammingStudio from "./ProgrammingStudio";
+import MicrocontrollerStudio from "./MicrocontrollerStudio";
+import MCPConnections from "./MCPConnections";
+import DownloadActivity from "./DownloadActivity";
 import ContentEditingStudio from "./ContentEditingStudio";
 import DocumentAttachments, { documentsAsContext, type TextDocument } from "./DocumentAttachments";
 import AuthGate from "./AuthGate";
@@ -66,13 +72,16 @@ import "./WorkspaceRedesign.css";
 import "./TaskFlowDashboardLayout.css";
 import "./TaskFlowVisualTheme.css";
 import "./TaskFlowGlassSurface.css";
+import "./TaskFlowChatInspiredTheme.css";
 
+type ProjectType = "عام" | "برمجي" | "تصميم" | "تخطيط" | "محتوى" | "تحليل";
 type Project = {
   id: number;
   name: string;
   description: string;
   progress: number;
   color: string;
+  type?: ProjectType;
 };
 
 type Task = {
@@ -123,6 +132,8 @@ const navItems: DashboardNavItem[] = [
   { label: "Motion Graphics", icon: Clapperboard },
   { label: "Content Editing", icon: Film },
   { label: "Programming", icon: Code2 },
+  { label: "Microcontrollers", icon: Cpu },
+  { label: "MCP Connections", icon: PlugZap },
   { label: "Skills", icon: Sparkles },
   { label: "AI Planner", icon: Table2 },
   { label: "Markdown", icon: FileText },
@@ -139,6 +150,7 @@ function loadSavedData(): SavedData {
     };
     data.tasks = data.tasks?.filter((task) => !DEMO_TASK_TITLES.has(task.title));
     data.projects = data.projects?.filter((project) => !DEMO_PROJECT_NAMES.has(project.name));
+    data.projects = data.projects?.map((project) => ({ ...project, type: project.type ?? "عام" }));
     if (data.markdown === DEMO_MARKDOWN) data.markdown = "";
     if (localStorage.getItem(DEMO_MIGRATION_KEY) !== "done") {
       localStorage.setItem(DEMO_MIGRATION_KEY, "done");
@@ -312,6 +324,7 @@ function WorkspaceApp() {
   const [newTask, setNewTask] = useState("");
   const [newTaskDifficulty, setNewTaskDifficulty] = useState<Task["difficulty"]>("متوسط");
   const [newProject, setNewProject] = useState("");
+  const [newProjectType, setNewProjectType] = useState<ProjectType>("عام");
   const [showTaskInput, setShowTaskInput] = useState(false);
   const [showProjectInput, setShowProjectInput] = useState(false);
   const [search, setSearch] = useState("");
@@ -402,13 +415,15 @@ function WorkspaceApp() {
       {
         id: Date.now(),
         name: newProject.trim(),
-        description: "مشروع جديد",
+        description: `مشروع ${newProjectType}`,
         progress: 0,
         color: "purple",
+        type: newProjectType,
       },
     ]);
 
     setNewProject("");
+    setNewProjectType("عام");
     setShowProjectInput(false);
   }
 
@@ -519,7 +534,7 @@ function WorkspaceApp() {
           results.push(describeAIAppAction(action));
           break;
         case "project.create":
-          setProjects((current) => [...current, { id: Math.max(Date.now(), ...current.map((project) => project.id + 1)), name: action.name, description: action.description ?? "مشروع جديد", progress: 0, color: "green" }]);
+          setProjects((current) => [...current, { id: Math.max(Date.now(), ...current.map((project) => project.id + 1)), name: action.name, description: action.description ?? "مشروع جديد", progress: 0, color: "green", type: action.projectType ?? "عام" }]);
           results.push(describeAIAppAction(action));
           break;
         case "project.update": {
@@ -530,6 +545,7 @@ function WorkspaceApp() {
             ...(action.name !== undefined ? { name: action.name } : {}),
             ...(action.description !== undefined ? { description: action.description } : {}),
             ...(action.progress !== undefined ? { progress: action.progress } : {}),
+            ...(action.projectType !== undefined ? { type: action.projectType } : {}),
           } : item));
           if (action.name && action.name !== project.name) setTasks((current) => current.map((task) => task.project === project.name ? { ...task, project: action.name! } : task));
           results.push(describeAIAppAction(action));
@@ -1015,6 +1031,9 @@ function WorkspaceApp() {
                 onChange={(event) => setNewProject(event.target.value)}
                 placeholder={t("اسم المشروع الجديد...")}
               />
+              <select value={newProjectType} onChange={(event) => setNewProjectType(event.target.value as ProjectType)} aria-label="نوع المشروع">
+                {(["عام", "برمجي", "تصميم", "تخطيط", "محتوى", "تحليل"] as ProjectType[]).map((type) => <option value={type} key={type}>{type}</option>)}
+              </select>
               <button className="primary-button" type="submit">
                 {t("إنشاء")}
               </button>
@@ -1030,6 +1049,7 @@ function WorkspaceApp() {
                 </div>
                 <h3>{project.name}</h3>
                 <p>{project.description}</p>
+                <span className="project-type-badge">{project.type ?? "عام"}</span>
 
                 <div className="progress-meta">
                   <span>{t("التقدم")}</span>
@@ -1040,12 +1060,25 @@ function WorkspaceApp() {
                   <div style={{ width: `${project.progress}%` }} />
                 </div>
 
-                <button
-                  className="text-button"
-                  onClick={() => setPage("Flowchart")}
-                >
-                  {t("عرض سير المشروع")} <GitBranch size={15} />
-                </button>
+                <div className="project-card-actions">
+                  <button
+                    className="text-button"
+                    onClick={() => setPage("Flowchart")}
+                  >
+                    {t("عرض سير المشروع")} <GitBranch size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    className="project-delete-button"
+                    title="حذف المشروع"
+                    aria-label={`حذف المشروع ${project.name}`}
+                    onClick={() => {
+                      if (!window.confirm(`حذف المشروع «${project.name}»؟ سيحذف المهام المرتبطة به من مساحة العمل الحالية فقط.`)) return;
+                      setProjects((current) => current.filter((item) => item.id !== project.id));
+                      setTasks((current) => current.filter((task) => task.project !== project.name));
+                    }}
+                  ><Trash2 size={15} /> حذف</button>
+                </div>
               </article>
             ))}
           </div>
@@ -1075,6 +1108,14 @@ function WorkspaceApp() {
       />;
     }
 
+    if (page === "Microcontrollers") {
+      return <MicrocontrollerStudio />;
+    }
+
+    if (page === "MCP Connections") {
+      return <MCPConnections onOpenChat={() => setPage("AI Chat")} />;
+    }
+
     if (page === "Content Editing") {
       return <ContentEditingStudio
         onOpenMotion={(prompt) => {
@@ -1099,6 +1140,7 @@ function WorkspaceApp() {
 
      if (page === "AI Chat") {
       return <AIChat
+        initialPrompt={sessionStorage.getItem("taskflow-ai-chat-initial-prompt-v1") ?? ""}
         onApplyFlowchart={applyAIFlowchart}
         onApplyMarkdown={(value) => { setMarkdown(value); setPage("Markdown"); }}
         onExecuteActions={executeAIAppActions}
@@ -1385,6 +1427,7 @@ function WorkspaceApp() {
       canOpen3D={status?.engine_3d_enabled !== false}
       overlays={
         <>
+          <DownloadActivity />
           {showHelp && <HelpCenter onClose={() => setShowHelp(false)} />}
           {show3DLauncher && (
             <div className="taskflow3d-modal-backdrop" role="presentation" onMouseDown={() => setShow3DLauncher(false)}>

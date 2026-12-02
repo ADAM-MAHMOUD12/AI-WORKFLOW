@@ -22,6 +22,8 @@ import "@xyflow/react/dist/style.css";
 import "./FlowchartEditor.css";
 import { FLOW_SHAPES, type FlowShape, shapeLabels } from "./flowchartTypes";
 import DocumentAttachments, { documentsAsContext, type TextDocument } from "./DocumentAttachments";
+import { issueAtLine, lineFromDiagnostic, repairInvalidLines } from "./lineRepair";
+import { requestLineRepair } from "./lineRepairApi";
 import { useLanguage, translate } from "./localization";
 import { parseW2MFlowchart } from "./w2mFormats";
 
@@ -436,9 +438,34 @@ END W2M
       });
       const result = await response.json() as { reply?: string; detail?: string };
       if (!response.ok) throw new Error(result.detail ?? "تعذّر تعديل المخطط.");
-      const raw = result.reply ?? "";
+      let raw = result.reply ?? "";
       setAiRawReply(raw);
-      const updated = parseW2MFlowchart(raw, FLOW_SHAPES);
+      let updated: ReturnType<typeof parseW2MFlowchart>;
+      try {
+        updated = parseW2MFlowchart(raw, FLOW_SHAPES);
+      } catch (reason) {
+        const detail = reason instanceof Error ? reason.message : "تعذر تحليل مخطط التدفق.";
+        const line = lineFromDiagnostic(detail);
+        if (line === null) throw reason;
+        const repaired = await repairInvalidLines(
+          raw,
+          [issueAtLine(detail, line)],
+          (repairPrompt) => requestLineRepair(provider.id, repairPrompt, controller.signal),
+          (candidate) => {
+            try {
+              parseW2MFlowchart(candidate, FLOW_SHAPES);
+              return [];
+            } catch (caught) {
+              const nextDetail = caught instanceof Error ? caught.message : "تعذر تحليل مخطط التدفق.";
+              const nextLine = lineFromDiagnostic(nextDetail);
+              return nextLine === null ? [{ message: nextDetail, lines: [] }] : [issueAtLine(nextDetail, nextLine)];
+            }
+          },
+        );
+        raw = repaired.source;
+        updated = parseW2MFlowchart(raw, FLOW_SHAPES);
+      }
+      setAiRawReply(raw);
       const nextNodes: FlowNode[] = updated.nodes.map((node, index) => {
         const old = nodes.find((item) => item.id === node.id);
         return {

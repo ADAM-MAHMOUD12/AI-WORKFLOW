@@ -14,9 +14,11 @@ from typing import Any
 from fastapi import HTTPException
 
 from download_progress import (
+    DownloadCancelled,
     begin_download,
     finish_download,
     huggingface_tqdm_class,
+    raise_if_download_cancelled,
 )
 
 
@@ -128,7 +130,12 @@ def download_model() -> dict[str, Any]:
         for name, expected in MODEL_FILE_SIZES.items()
         if (MODEL_DIRECTORY / name).is_file() and (MODEL_DIRECTORY / name).stat().st_size == expected
     )
-    begin_download(MODEL_DOWNLOAD_ID, total_bytes, min(existing_bytes, total_bytes))
+    begin_download(
+        MODEL_DOWNLOAD_ID,
+        total_bytes,
+        min(existing_bytes, total_bytes),
+        label="تنزيل نموذج Florence-2",
+    )
     try:
         snapshot_download(
             repo_id=MODEL_REPOSITORY,
@@ -137,6 +144,7 @@ def download_model() -> dict[str, Any]:
             allow_patterns=list(model_files()),
             tqdm_class=huggingface_tqdm_class(MODEL_DOWNLOAD_ID),
         )
+        raise_if_download_cancelled(MODEL_DOWNLOAD_ID)
     finally:
         finish_download(MODEL_DOWNLOAD_ID, model_installed())
     missing = [name for name in model_files() if not (MODEL_DIRECTORY / name).is_file()]

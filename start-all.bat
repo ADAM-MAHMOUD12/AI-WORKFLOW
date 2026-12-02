@@ -45,7 +45,7 @@ if not defined TASKFLOW_PYTHON set "TASKFLOW_PYTHON=%~dp0backend\.venv\Scripts\p
 if not exist "%TASKFLOW_PYTHON%" goto :python_missing
 "%TASKFLOW_PYTHON%" -c "import sys;sys.exit(0 if sys.version_info >= (3,10) else 1)" >nul 2>nul
 if errorlevel 1 goto :python_missing
-"%TASKFLOW_PYTHON%" -c "import cryptography, dotenv, fastapi, uvicorn, piper, faster_whisper, huggingface_hub, numpy, onnxruntime, PIL, transformers, tqdm" >nul 2>nul
+"%TASKFLOW_PYTHON%" -c "import cryptography, dotenv, fastapi, uvicorn, piper, faster_whisper, huggingface_hub, numpy, onnxruntime, PIL, transformers, tqdm; import sys; sys.version_info < (3,11) or __import__('mcp')" >nul 2>nul
 if errorlevel 1 (
   set "INSTALL_DEPS="
   set /p "INSTALL_DEPS=Required Python libraries are missing. Download and install them now? [Y/N]: "
@@ -53,7 +53,7 @@ if errorlevel 1 (
   echo Installing backend and speech libraries through CMD...
   "%TASKFLOW_PYTHON%" -m pip install -r "backend\requirements.txt"
   if errorlevel 1 goto :python_error
-  "%TASKFLOW_PYTHON%" -c "import cryptography, dotenv, fastapi, uvicorn, piper, faster_whisper, huggingface_hub, numpy, onnxruntime, PIL, transformers, tqdm" >nul 2>nul
+  "%TASKFLOW_PYTHON%" -c "import cryptography, dotenv, fastapi, uvicorn, piper, faster_whisper, huggingface_hub, numpy, onnxruntime, PIL, transformers, tqdm; import sys; sys.version_info < (3,11) or __import__('mcp')" >nul 2>nul
   if errorlevel 1 goto :python_error
 )
 "%TASKFLOW_PYTHON%" -X utf8 "scripts\initialize-backend.py"
@@ -212,6 +212,9 @@ if /I "%~1"=="--install-only" (
 )
 
 :runtime_services
+echo Restarting services from this TaskFlow installation to avoid stale API versions...
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\stop-taskflow-services.ps1"
+if errorlevel 1 goto :service_restart_error
 set "TASKFLOW_RUNTIME_CONFIG=%TEMP%\AI-TaskFlow-ports-%RANDOM%-%RANDOM%.txt"
 "%TASKFLOW_PYTHON%" "scripts\runtime-config.py" discover > "%TASKFLOW_RUNTIME_CONFIG%"
 if errorlevel 1 goto :port_error
@@ -228,6 +231,7 @@ if not defined TASKFLOW_API_PORT goto :port_error
 if errorlevel 1 goto :port_error
 
 set "TASKFLOW_HOST=127.0.0.1"
+set "TASKFLOW_API_PORT=%TASKFLOW_API_PORT%"
 set "TASKFLOW_URL=http://127.0.0.1:%TASKFLOW_FRONTEND_PORT%"
 if "%LOCAL_ONLY%"=="0" (
   set "TASKFLOW_HOST=0.0.0.0"
@@ -244,18 +248,19 @@ echo Access URL: %TASKFLOW_URL%
 if "%LOCAL_ONLY%"=="1" echo Network access is disabled. Change the host setting in the administrator settings to share this service.
 echo Host binding: %TASKFLOW_HOST%
 echo Ports: API=%TASKFLOW_API_PORT% Web=%TASKFLOW_FRONTEND_PORT% 3D=%TASKFLOW_3D_PORT% 2D=%TASKFLOW_2D_PORT%
+echo Keep the service windows open while using AI TaskFlow. Closing this launcher window will not stop them.
 echo Warning: programming terminal commands run with Administrator privileges and still require confirmation.
 echo.
 
 set "OPENFILM_HOST=%TASKFLOW_HOST%"
 set "OPENFILM_ADVERTISED_HOST=%TASKFLOW_LAN_IP%"
 set "OPENFILM_NO_UPDATE_CHECK=1"
-start "AI TaskFlow - Backend" /B /D "%~dp0backend" "%TASKFLOW_PYTHON%" -X utf8 -m uvicorn main:app --host %TASKFLOW_HOST% --port %TASKFLOW_API_PORT%
+start "AI TaskFlow - Backend" /D "%~dp0backend" "%TASKFLOW_PYTHON%" -X utf8 -m uvicorn main:app --host %TASKFLOW_HOST% --port %TASKFLOW_API_PORT%
 
 echo Waiting for the backend to become ready...
 set "BACKEND_READY="
 for /L %%I in (1,1,30) do (
-  "%TASKFLOW_PYTHON%" -c "import json,urllib.request; base='http://127.0.0.1:%TASKFLOW_API_PORT%'; status=json.load(urllib.request.urlopen(base+'/api/auth/status',timeout=2)); spec=json.load(urllib.request.urlopen(base+'/openapi.json',timeout=2)); paths=spec.get('paths',{}); assert 'account_count' in status and '/api/skills/library/search' in paths and '/api/programming/launch-vscode/{project_id}' in paths" >nul 2>nul
+  "%TASKFLOW_PYTHON%" -c "import json,urllib.request; base='http://127.0.0.1:%TASKFLOW_API_PORT%'; status=json.load(urllib.request.urlopen(base+'/api/auth/status',timeout=2)); spec=json.load(urllib.request.urlopen(base+'/openapi.json',timeout=2)); paths=spec.get('paths',{}); actions=spec['components']['schemas']['MicrocontrollerActionRequest']['properties']['action']['enum']; assert 'account_count' in status and '/api/skills/library/search' in paths and '/api/programming/launch-vscode/{project_id}' in paths and '/api/microcontrollers/run' in paths and '/api/mcp/connections' in paths and '/api/mcp/tools' in paths and '/api/mcp/registry' in paths and 'set-install-location' in actions and 'check-platform' in actions" >nul 2>nul
   if not errorlevel 1 set "BACKEND_READY=1"
   if defined BACKEND_READY goto :backend_ready
   timeout /t 1 /nobreak >nul
@@ -267,7 +272,7 @@ echo Backend is ready.
 if "%ENGINE_3D%"=="1" (
   if exist "vendor\aedifex\apps\editor\package.json" (
     set "AEDIFEX_SCENE_API_ALLOW_LOOPBACK_WITHOUT_TOKEN=1"
-    start "AI TaskFlow - 3D Engine" /B /D "%~dp0vendor\aedifex\apps\editor" "%TASKFLOW_BUN%" run start -- --hostname %TASKFLOW_HOST% --port %TASKFLOW_3D_PORT%
+    start "AI TaskFlow - 3D Engine" /D "%~dp0vendor\aedifex\apps\editor" "%TASKFLOW_BUN%" run start -- --hostname %TASKFLOW_HOST% --port %TASKFLOW_3D_PORT%
   )
 ) else echo AI TaskFlow 3D engine is disabled in settings.
 if "%ENGINE_3D%"=="1" (
@@ -279,7 +284,7 @@ if "%ENGINE_3D%"=="1" (
 
 if "%ENGINE_2D%"=="1" (
   if exist "vendor\opencalque\start-editor.bat" (
-    start "AI TaskFlow - 2D Editor" /B /D "%~dp0vendor\opencalque" "%TASKFLOW_PYTHON%" -X utf8 "%~dp0scripts\serve-spa.py" "%~dp0vendor\opencalque\apps\web\dist" %TASKFLOW_HOST% %TASKFLOW_2D_PORT%
+    start "AI TaskFlow - 2D Editor" /D "%~dp0vendor\opencalque" "%TASKFLOW_PYTHON%" -X utf8 "%~dp0scripts\serve-spa.py" "%~dp0vendor\opencalque\apps\web\dist" %TASKFLOW_HOST% %TASKFLOW_2D_PORT%
     echo Waiting for OpenCalque 2D...
     "%TASKFLOW_PYTHON%" "scripts\wait-for-http.py" "http://127.0.0.1:%TASKFLOW_2D_PORT%/index.html" --timeout 45
     if errorlevel 1 goto :opencalque_start_error
@@ -287,15 +292,15 @@ if "%ENGINE_2D%"=="1" (
   ) else goto :opencalque_error
 ) else echo OpenCalque 2D engine is disabled in settings.
 
-start "AI TaskFlow - Frontend" /B /D "%~dp0" "%ComSpec%" /d /s /c ""%TASKFLOW_NODE%" "%~dp0node_modules\vite\bin\vite.js" preview --host %TASKFLOW_HOST% --port %TASKFLOW_FRONTEND_PORT%"
+start "AI TaskFlow - Frontend" /D "%~dp0" "%ComSpec%" /d /s /c ""%TASKFLOW_NODE%" "%~dp0node_modules\vite\bin\vite.js" preview --host %TASKFLOW_HOST% --port %TASKFLOW_FRONTEND_PORT%"
 echo Waiting for the AI TaskFlow page...
 "%TASKFLOW_PYTHON%" "scripts\wait-for-http.py" "http://127.0.0.1:%TASKFLOW_FRONTEND_PORT%/" --timeout 45
 if errorlevel 1 goto :frontend_start_error
 
 echo.
-echo Services launched. Enabled engines: 2D=%ENGINE_2D% 3D=%ENGINE_3D% OpenFilm=%ENGINE_OPENFILM%
+echo All enabled services passed their readiness checks. Engines: 2D=%ENGINE_2D% 3D=%ENGINE_3D% OpenFilm=%ENGINE_OPENFILM%
 echo Opening the ready application at %TASKFLOW_URL%
-echo Restart this launcher after changing network or engine settings.
+echo Leave the individual service windows open. Restart this launcher after changing network or engine settings.
 echo.
 start "" "%TASKFLOW_URL%"
 pause
@@ -337,6 +342,11 @@ exit /b 1
 echo The backend did not become ready within 30 seconds.
 echo Check the "AI TaskFlow - Backend" window for the startup error.
 echo Confirm that API port %TASKFLOW_API_PORT% is available, then run start-all.bat again.
+pause
+exit /b 1
+
+:service_restart_error
+echo Could not safely restart the existing TaskFlow services. No other processes were stopped.
 pause
 exit /b 1
 

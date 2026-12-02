@@ -1,10 +1,9 @@
-import { useEffect, useRef, useState } from "react";
-import { ChevronDown, Download, Eye, EyeOff, LoaderCircle, Save, Search, Sparkles, WandSparkles, X } from "lucide-react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { ChevronDown, Eye, EyeOff, LoaderCircle, Save, Search, Sparkles, WandSparkles, X } from "lucide-react";
 import DocumentAttachments, { documentsAsContext, type TextDocument } from "./DocumentAttachments";
-import { API_BASE, deviceApiFetch as apiFetch, deliverArtifactToTelegram, sanitizeArtifactFilename } from "./api";
+import { API_BASE, apiFetch, deliverArtifactToTelegram, sanitizeArtifactFilename } from "./api";
+import { imageCapability } from "./visionCapability";
 import "./SVGLogoStudio.css";
-import ModelDownloadProgress from "./ModelDownloadProgress";
-import { runTrackedDownload, type ModelDownloadStatus } from "./modelDownloads";
 import { useLanguage, translate } from "./localization";
 import { parseW2MDesign } from "./w2mFormats";
 
@@ -64,9 +63,6 @@ type EditorAction = {
   attributes?: Record<string, string | number>;
 };
 type ImageAsset = { id: string; title: string; thumbnail: string; source: string; license: string; author: string; width: number; height: number; dataUri?: string };
-type LocalVisionStatus = { engine: string; installed: boolean; loaded: boolean; runtime_ready: boolean; size_bytes: number; max_size_bytes: number; offline_after_download: boolean };
-type LocalVisionRegion = { label: string; box: [number, number, number, number] };
-type LocalVisionAnalysis = { engine: string; width: number; height: number; caption: string; objects: LocalVisionRegion[]; text_regions: LocalVisionRegion[]; local_only: boolean };
 type SVGHistoryCommand = {
   type: () => string;
   getText: () => string;
@@ -162,64 +158,6 @@ async function readImageDataUrl(file: File): Promise<string> {
   }
 }
 
-async function analyzeWithLocalVision(image: string, mode: "full" | "caption" = "full"): Promise<LocalVisionAnalysis> {
-  const response = await apiFetch(`${API_BASE}/api/w2m/vision/analyze`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ image, mode }),
-  });
-  const result: unknown = await response.json();
-  if (!response.ok) {
-    const detail = typeof result === "object" && result !== null && "detail" in result &&
-      typeof result.detail === "string" ? result.detail : "تعذّر تحليل الصورة محليًا.";
-    throw new Error(detail);
-  }
-  if (typeof result !== "object" || result === null || !("engine" in result) ||
-    typeof result.engine !== "string" || !("width" in result) || typeof result.width !== "number" ||
-    !("height" in result) || typeof result.height !== "number" || !("caption" in result) ||
-    typeof result.caption !== "string" || !("objects" in result) || !Array.isArray(result.objects) ||
-    !("text_regions" in result) || !Array.isArray(result.text_regions) ||
-    !("local_only" in result) || result.local_only !== true) {
-    throw new Error("استجابة Florence-2 المحلية غير صالحة.");
-  }
-  const regions = (values: unknown[]): LocalVisionRegion[] => values.flatMap((value) => {
-    if (typeof value !== "object" || value === null || !("label" in value) ||
-      typeof value.label !== "string" || !("box" in value) || !Array.isArray(value.box) ||
-      value.box.length !== 4 || !value.box.every((coordinate) => typeof coordinate === "number" && Number.isFinite(coordinate))) return [];
-    const [x1, y1, x2, y2] = value.box;
-    return [{ label: value.label, box: [x1, y1, x2, y2] }];
-  });
-  return {
-    engine: result.engine,
-    width: result.width,
-    height: result.height,
-    caption: result.caption,
-    objects: regions(result.objects),
-    text_regions: regions(result.text_regions),
-    local_only: true,
-  };
-}
-
-async function renderSvgPreview(svg: string): Promise<string> {
-  const objectUrl = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml;charset=utf-8" }));
-  try {
-    const image = new Image();
-    image.src = objectUrl;
-    await image.decode();
-    const preview = document.createElement("canvas");
-    preview.width = CANVAS_WIDTH;
-    preview.height = CANVAS_HEIGHT;
-    const context = preview.getContext("2d");
-    if (!context) throw new Error("تعذّر تجهيز معاينة التصميم للتحقق البصري.");
-    context.fillStyle = "#ffffff";
-    context.fillRect(0, 0, preview.width, preview.height);
-    context.drawImage(image, 0, 0, preview.width, preview.height);
-    return preview.toDataURL("image/webp", 0.82);
-  } finally {
-    URL.revokeObjectURL(objectUrl);
-  }
-}
-
 function findLayoutIssues(canvas: SVGCanvasApi): string[] {
   const issues: string[] = [];
   const root = canvas.getSvgContent();
@@ -288,6 +226,7 @@ async function requestW2MProgram(
   signal: AbortSignal,
   onDelta: (text: string) => void,
   onUsage: (usage: UsageSnapshot) => void,
+  images: string[] = [],
 ): Promise<string> {
   let response: Response;
   try {
@@ -295,7 +234,7 @@ async function requestW2MProgram(
       method: "POST",
       headers: { "Content-Type": "application/json" },
       signal,
-      body: JSON.stringify({ provider_id: providerId, message, system_prompt: systemPrompt, temperature: 0.15, max_tokens: 12000 }),
+      body: JSON.stringify({ provider_id: providerId, message, images, system_prompt: systemPrompt, temperature: 0.15, max_tokens: 12000 }),
     });
   } catch (reason) {
     if (reason instanceof TypeError) throw new BackendConnectionError();
@@ -344,7 +283,7 @@ async function requestW2MProgram(
 
 class BackendConnectionError extends Error {
   constructor() {
-    super("تعذّر الوصول إلى خادم AI TaskFlow. شغّل start-all.bat وانتظر رسالة جاهزية الخادم، ثم أعد المحاولة.");
+    super("تعذّر الوصول إلى خدمة AI TaskFlow المستضافة. تحقّق من الاتصال بالإنترنت ثم أعد المحاولة.");
     this.name = "BackendConnectionError";
   }
 }
@@ -544,7 +483,7 @@ async function searchCommons(query: string): Promise<ImageAsset[]> {
       } satisfies ImageAsset];
     });
   } catch (reason) {
-    if (reason instanceof DOMException && reason.name === "AbortError") throw new Error("استغرق البحث عن الصور وقتًا أطول من المتوقع.");
+    if (reason instanceof DOMException && reason.name === "AbortError") throw new Error("استغرق البحث عن الصور وقتًا أطول من المتوقع.", { cause: reason });
     throw reason;
   } finally {
     window.clearTimeout(timeoutId);
@@ -848,9 +787,6 @@ export default function SVGLogoStudio({ initialSvg, initialTitle, onChange, onTi
   const [imageLoading, setImageLoading] = useState(false);
   const imageSearchRequestRef = useRef(0);
   const [imageLibraryVisible, setImageLibraryVisible] = useState(() => localStorage.getItem("taskflow-logo-library-hidden") !== "true");
-  const [visionStatus, setVisionStatus] = useState<LocalVisionStatus | null>(null);
-  const [visionDownloading, setVisionDownloading] = useState(false);
-  const [visionDownloadProgress, setVisionDownloadProgress] = useState<ModelDownloadStatus | null>(null);
   const [visionReference, setVisionReference] = useState<{ name: string; dataUrl: string } | null>(null);
   const [toolbarBusy, setToolbarBusy] = useState(false);
   const [rotationDegrees, setRotationDegrees] = useState("0");
@@ -898,7 +834,7 @@ export default function SVGLogoStudio({ initialSvg, initialTitle, onChange, onTi
       const query = (event as CustomEvent<string>).detail;
       if (typeof query !== "string" || !query.trim()) return;
       localStorage.removeItem("taskflow-ai-logo-search");
-      void searchLibrary(query.trim().slice(0, 120));
+      void searchLibraryFromEvent(query.trim().slice(0, 120));
     }
     window.addEventListener("taskflow:ai-logo-search", receiveImageSearch);
     const pendingQuery = localStorage.getItem("taskflow-ai-logo-search");
@@ -932,22 +868,6 @@ export default function SVGLogoStudio({ initialSvg, initialTitle, onChange, onTi
         setProviderId(result.find((provider) => provider.is_default)?.id ?? result[0]?.id ?? "");
       })
       .catch(() => undefined);
-    return () => { active = false; };
-  }, []);
-
-  useEffect(() => {
-    let active = true;
-    apiFetch(`${API_BASE}/api/w2m/vision/status`)
-      .then(async (response) => {
-        if (!response.ok) throw new Error("تعذّر تحميل حالة محرك الرؤية المحلي.");
-        return response.json() as Promise<LocalVisionStatus>;
-      })
-      .then((result) => {
-        if (active) setVisionStatus(result);
-      })
-      .catch((reason: unknown) => {
-        if (active) setError(reason instanceof Error ? reason.message : "تعذّر تحميل حالة محرك الرؤية المحلي.");
-      });
     return () => { active = false; };
   }, []);
 
@@ -1015,25 +935,6 @@ export default function SVGLogoStudio({ initialSvg, initialTitle, onChange, onTi
     abortRef.current?.abort();
   }
 
-  async function installLocalVision() {
-    setVisionDownloading(true);
-    setError("");
-    try {
-      const result = await runTrackedDownload("florence-2", async () => {
-        const response = await apiFetch(`${API_BASE}/api/w2m/vision/download`, { method: "POST" });
-        const value = await response.json() as LocalVisionStatus & { detail?: string };
-        if (!response.ok) throw new Error(value.detail ?? "تعذّر تنزيل نموذج Florence-2.");
-        return value;
-      }, setVisionDownloadProgress);
-      setVisionStatus(result);
-      setNotice("تم تثبيت نموذج الرؤية المحلي. يعمل على هذا الجهاز ولا يرسل الصور إلى مزوّد AI.");
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "تعذّر تثبيت نموذج الرؤية المحلي.");
-    } finally {
-      setVisionDownloading(false);
-    }
-  }
-
   async function selectVisionReference(file: File | undefined) {
     if (!file) return;
     if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
@@ -1077,6 +978,8 @@ export default function SVGLogoStudio({ initialSvg, initialTitle, onChange, onTi
       if (requestId === imageSearchRequestRef.current) setImageLoading(false);
     }
   }
+
+  const searchLibraryFromEvent = useEffectEvent((query: string) => searchLibrary(query));
 
   async function insertAssetIntoCanvas(asset: ImageAsset) {
     const editor = editorRef.current;
@@ -1201,11 +1104,11 @@ export default function SVGLogoStudio({ initialSvg, initialTitle, onChange, onTi
     setAiRawReply("");
     setResponseTab("activity");
     let reply = "";
-    let executedActions = 0;
     let failedActions = 0;
     let timedOut = false;
     let designModified = false;
     let activityId = 0;
+    let requestProviderId = providerId;
     const frameDocument = frameRef.current?.contentDocument;
     const tools = readAvailableTools(frameDocument);
     const initialSvg = canvas.getSvgString();
@@ -1218,15 +1121,7 @@ export default function SVGLogoStudio({ initialSvg, initialTitle, onChange, onTi
       controller.abort();
     }, 900_000);
     try {
-      if (!visionStatus?.installed) {
-        throw new Error("ثبّت نموذج Florence-2 المحلي أولًا لتفعيل تحليل الصور والتحقق البصري في W2M.");
-      }
       if (!frameDocument) throw new Error("تعذّر الوصول إلى أدوات SVG-Edit داخل الإطار.");
-      let referenceAnalysis: LocalVisionAnalysis | null = null;
-      if (visionReference) {
-        setProgress({ stage: 0, name: "يحلل الصورة المرجعية محليًا" });
-        referenceAnalysis = await analyzeWithLocalVision(visionReference.dataUrl);
-      }
       const inferredImageQuery = inferImageSearchQuery(requestPrompt);
       if (inferredImageQuery) {
         setProgress({ stage: 0, name: `بحث الصور: ${inferredImageQuery}` });
@@ -1237,36 +1132,49 @@ export default function SVGLogoStudio({ initialSvg, initialTitle, onChange, onTi
       }
       const visibleTools = tools.filter((tool) => tool.visible);
       const toolsForAI = visibleTools.length ? visibleTools : tools;
-      const libraryCandidates = await Promise.all(availableLibraryAssets.slice(0, 4).map(async (asset) => {
-        setProgress({ stage: 0, name: "يفحص صور المكتبة محليًا" });
-        const image = asset.dataUri ?? await loadEmbeddedThumbnail(asset);
-        const analysis = await analyzeWithLocalVision(image, "caption");
-        return { id: asset.id, title: asset.title, license: asset.license, author: asset.author, visualDescription: analysis.caption };
+      const libraryCandidates = availableLibraryAssets.slice(0, 3).map((asset) => ({
+        id: asset.id,
+        title: asset.title,
+        license: asset.license,
+        author: asset.author,
       }));
       availableLibraryAssets = availableLibraryAssets.slice(0, libraryCandidates.length);
+      const visionImages = [
+        ...(visionReference ? [visionReference.dataUrl] : []),
+        ...await Promise.all(availableLibraryAssets.map((asset) => asset.dataUri ?? loadEmbeddedThumbnail(asset))),
+      ];
+      const selectedProvider = providers.find((provider) => provider.id === providerId);
+      if (visionImages.length && selectedProvider && imageCapability(selectedProvider.model) === "no") {
+        const visionProvider = providers.find((provider) =>
+          provider.id !== providerId && imageCapability(provider.model) === "yes");
+        if (!visionProvider) {
+          throw new Error("المزوّد المختار لا يدعم الصور المرجعية. أضف مزوّدًا ونموذجًا يدعمان إدخال الصور لتحليلها عبر الإنترنت.");
+        }
+        requestProviderId = visionProvider.id;
+        setNotice(`المزوّد المختار لا يقبل الصور؛ سيُستخدم ${visionProvider.name} لتحليلها عبر الإنترنت.`);
+      }
       const baseSystemPrompt = `${LOGO_SYSTEM_PROMPT}\n${NATIVE_TOOL_PROMPT}\nIMPORTANT: First plan a grid and a bounding box for every object. Keep all geometry within x=0..${CANVAS_WIDTH}, y=0..${CANVAS_HEIGHT}; align repeated edges and baselines; preserve generous safe margins; size text to fit its zone. For a logo create a centered, balanced mark and wordmark. For a poster assign separate, measured zones to title, image, and details. Use a concise set of 8-36 commands, never place objects randomly or overlap unrelated elements. Return a complete valid W2M/2 DESIGN program only.`;
       let correctionFeedback = "";
-      let verifiedAnalysis: LocalVisionAnalysis | null = null;
       let title = "";
       for (let attempt = 0; attempt < 3; attempt += 1) {
         if (attempt > 0) {
           await editor.loadFromString(initialSvg, { noAlert: true });
-          setActivity([{ id: ++activityId, text: "فشل التحقق البصري، يعيد W2M المحاولة", state: "rejected" }]);
+          setActivity([{ id: ++activityId, text: "فشل التحقق البنيوي، يعيد W2M المحاولة", state: "rejected" }]);
         }
         const inventory = describeArtwork(canvas);
-        const request = `${requestPrompt}${documentsAsContext(documents)}\n\nLive SVG-Edit tools:\n${JSON.stringify(toolsForAI)}\n\nCurrent editable layers (use exact IDs):\n${JSON.stringify(inventory)}\n\n${imageDecision}\nLibrary candidates analyzed locally by Florence-2; choose only an exact listed ID when relevant:\n${JSON.stringify(libraryCandidates)}\n\nLocal visual analysis of the user's reference image:\n${JSON.stringify(referenceAnalysis)}\n\n${correctionFeedback ? `Local post-render verification feedback. Correct these issues and return the entire updated program:\n${correctionFeedback}` : "Create the requested design from scratch or edit the current layers."}`;
+        const request = `${requestPrompt}${documentsAsContext(documents)}\n\nLive SVG-Edit tools:\n${JSON.stringify(toolsForAI)}\n\nCurrent editable layers (use exact IDs):\n${JSON.stringify(inventory)}\n\n${imageDecision}\nThe configured provider receives the following image inputs in order: ${visionReference ? `user reference image "${visionReference.name}", then ` : ""}${libraryCandidates.map((asset, index) => `library candidate ${index + 1} with exact ID ${asset.id}`).join("; ") || "none"}. Choose only an exact listed library ID when relevant.\nLibrary candidates:\n${JSON.stringify(libraryCandidates)}\n\n${correctionFeedback ? `Structural layout and rendering checks found these issues. Correct them and return the entire updated program:\n${correctionFeedback}` : "Create the requested design from scratch or edit the current layers."}`;
         setProgress({
           stage: 0,
           name: attempt ? "يعيد W2M التخطيط بصريًا" : "يجهّز W2M التصميم عبر المزوّد",
         });
-        reply = await requestW2MProgram(providerId, request, baseSystemPrompt, controller.signal, setAiRawReply, (usage) => {
+        reply = await requestW2MProgram(requestProviderId, request, baseSystemPrompt, controller.signal, setAiRawReply, (usage) => {
           setActualUsage({
             prompt_tokens: Number(usage.prompt_tokens ?? 0),
             completion_tokens: Number(usage.completion_tokens ?? 0),
             total_tokens: Number(usage.total_tokens ?? 0),
             credits: Number(usage.credits ?? 0),
           });
-        });
+        }, visionImages);
         const parsed = parseW2MDesignProgram(reply);
         const resolvedActions = await Promise.all(parsed.actions.map(async (action): Promise<EditorAction> => {
           if (action.type !== "add-image") return action;
@@ -1294,19 +1202,14 @@ export default function SVGLogoStudio({ initialSvg, initialTitle, onChange, onTi
           }
         }
         if (!attemptExecuted) throw new Error("لم يستطع محرر SVG-Edit تنفيذ أي أمر من برنامج W2M.");
-        setProgress({ stage: 0, name: "يتحقق بصريًا من التصميم النهائي" });
-        verifiedAnalysis = await analyzeWithLocalVision(await renderSvgPreview(serializeWorkspaceSvg(canvas)));
+        setProgress({ stage: 0, name: "يتحقق من التخطيط والعناصر النصية" });
         const issues = [...findLayoutIssues(canvas), ...findRenderedTextIssues(canvas, resolvedActions)];
         if (attemptFailed) issues.push(`تعذر على المحرر تنفيذ ${attemptFailed} أمرًا.`);
-        executedActions = attemptExecuted;
         failedActions = attemptFailed;
         title = parsed.title;
         if (!issues.length) break;
         correctionFeedback = JSON.stringify({
           detectedIssues: issues,
-          renderedImageCaption: verifiedAnalysis.caption,
-          detectedObjects: verifiedAnalysis.objects,
-          detectedTextRegions: verifiedAnalysis.text_regions,
           instruction: "Revise positions, sizes, and layer ordering. Keep all objects within the artboard and prevent text-on-text overlap.",
         });
         if (attempt === 2) {
@@ -1318,10 +1221,7 @@ export default function SVGLogoStudio({ initialSvg, initialTitle, onChange, onTi
         setDesignTitle(title);
         onTitleChangeRef.current(title);
       }
-      const visionSummary = verifiedAnalysis
-        ? ` Florence-2 محليًا: ${verifiedAnalysis.caption.slice(0, 180)} · ${verifiedAnalysis.objects.length} عنصر مرئي و${verifiedAnalysis.text_regions.length} منطقة نصية.`
-        : "";
-      setNotice(`أنهى W2M التحقق المحلي وتنفيذ ${executedActions} أمرًا داخل المحرر${failedActions ? `، وتعذر تنفيذ ${failedActions} أمرًا` : ""}.${visionSummary} الصور لم تُرسل إلى مزوّد AI.`);
+      setNotice(`أنهى W2M فحوصات التخطيط والتنفيذ داخل المحرر${failedActions ? `، وتعذر تنفيذ ${failedActions} أمرًا` : ""}. أُرسلت الصور المرجعية إلى مزوّد AI المختار لتحليلها.`);
       designModified = false;
       try {
         const svg = serializeWorkspaceSvg(canvas);
@@ -1388,26 +1288,14 @@ export default function SVGLogoStudio({ initialSvg, initialTitle, onChange, onTi
         <div className="svg-logo-ai-title"><WandSparkles size={16} /><strong>{translate("مساعد داخل المحرر", language)}</strong><small>{translate("يرسم ويعدّل ويستخدم", language)} {editorTools.length} {translate("أداة أصلية", language)}</small></div>
         <textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder={translate("اسم العلامة ونشاطها وجمهورها وأسلوبها وألوانها؛ مثال: شعار هندسي أنيق لمحمصة قهوة باسم نواة، أخضر زمردي ونحاسي...", language)} rows={2} maxLength={3000} />
         <div className="svg-logo-documents"><DocumentAttachments documents={documents} onChange={setDocuments} disabled={generating} /></div>
-        <section className="svg-logo-vision" aria-label="W2M local vision">
+        <section className="svg-logo-vision" aria-label="Hosted provider vision">
           <div>
-            <strong>{translate("رؤية W2M المحلية · Florence-2", language)}</strong>
-            <small>{visionStatus && !visionStatus.runtime_ready
-              ? translate("أعد تشغيل التطبيق لتثبيت مكونات الرؤية المحلية.", language)
-              : visionStatus?.installed
-              ? `${translate("جاهز للتحليل والتحقق البصري", language)} · ${(visionStatus.size_bytes / 1_000_000).toFixed(0)} MB · ${translate("تبقى الصور على الجهاز", language)}`
-              : translate("نزّل نموذج ONNX مرة واحدة (حتى 500 MB) لاستخدام التحليل والتحقق المحلي.", language)}</small>
-            <small>{translate("المزوّد المختار يولّد الأوامر وW2M ينفّذها؛ Florence-2 للتحليل البصري والتحقق فقط.", language)}</small>
+            <strong>{translate("تحليل الصور عبر المزوّد", language)}</strong>
+            <small>{translate("عند إرفاق صورة مرجعية أو اختيار صور من المكتبة، تُرسل الصور إلى المزوّد المختار. يتطلب ذلك نموذجًا يدعم إدخال الصور وقد يستهلك رصيد المزوّد.", language)}</small>
           </div>
-          {!visionStatus?.installed && <button type="button" onClick={() => void installLocalVision()} disabled={visionDownloading || generating || visionStatus?.runtime_ready === false}>
-            {visionDownloading ? <LoaderCircle className="svg-logo-spin" size={14} /> : <Download size={14} />}
-            {visionDownloading ? translate("جارٍ تنزيل النموذج...", language) : visionStatus?.runtime_ready === false
-              ? translate("المحرك غير جاهز", language)
-              : translate("تثبيت محرك الرؤية", language)}
-          </button>}
-          {visionDownloading && <ModelDownloadProgress progress={visionDownloadProgress} label={translate("تنزيل Florence-2 المحلي", language)} />}
           <label>
-            <span>{visionReference ? `${translate("مرجع بصري", language)}: ${visionReference.name}` : translate("إرفاق صورة مرجعية للتحليل المحلي", language)}</span>
-            <input type="file" accept="image/jpeg,image/png,image/webp" disabled={generating || !visionStatus?.installed} onChange={(event) => {
+            <span>{visionReference ? `${translate("مرجع بصري", language)}: ${visionReference.name}` : translate("إرفاق صورة مرجعية للمزوّد", language)}</span>
+            <input type="file" accept="image/jpeg,image/png,image/webp" disabled={generating} onChange={(event) => {
               void selectVisionReference(event.currentTarget.files?.[0]);
               event.currentTarget.value = "";
             }} />

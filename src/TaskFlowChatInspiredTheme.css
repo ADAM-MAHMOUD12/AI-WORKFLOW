@@ -1,0 +1,1039 @@
+:root {
+  color-scheme: dark;
+  --tf-canvas: #101010;
+  --tf-sidebar: #171717;
+  --tf-surface: #1b1b1b;
+  --tf-surface-raised: #242424;
+  --tf-surface-hover: #2b2b2b;
+  --tf-line: #303030;
+  --tf-line-strong: #414141;
+  --tf-copy: #ececec;
+  --tf-copy-muted: #a4a4a4;
+  --tf-copy-dim: #777;
+  --tf-focus: #d7d7d7;
+  --tf-primary: #e8e8e8;
+}
+
+html {
+  color-scheme: dark;
+  background: var(--tf-canvas);
+  scrollbar-color: #555 #171717;
+}
+
+body {
+  color: var(--tf-copy);
+  background: var(--tf-canvas);
+  background-image: none;
+}
+
+::selection {
+  color: #101010;
+  background: #d8d8d8;
+}
+
+#root .taskflow-dashboard {
+  --radius: 0.65rem;
+  --background: var(--tf-canvas);
+  --foreground: var(--tf-copy);
+  --card: var(--tf-surface);
+  --card-foreground: var(--tf-copy);
+  --popover: #202020;
+  --popover-foreground: var(--tf-copy);
+  --primary: var(--tf-primary);
+  --primary-foreground: #111;
+  --secondary: #282828;
+  --secondary-foreground: var(--tf-copy);
+  --muted: #262626;
+  --muted-foreground: var(--tf-copy-muted);
+  --accent: #292929;
+  --accent-foreground: var(--tf-copy);
+  --destructive: #e07878;
+  --border: var(--tf-line);
+  --input: #3a3a3a;
+  --ring: #bdbdbd;
+  --sidebar: var(--tf-sidebar);
+  --sidebar-foreground: var(--tf-copy);
+  --sidebar-primary: #e5e5e5;
+  --sidebar-primary-foreground: #111;
+  --sidebar-accent: #272727;
+  --sidebar-accent-foreground: var(--tf-copy);
+  --sidebar-border: #292929;
+  --sidebar-ring: #bdbdbd;
+  --bg: var(--tf-canvas);
+  --bg-subtle: #161616;
+  --panel: var(--tf-surface);
+  --panel-solid: #1d1d1d;
+  --panel-hover: var(--tf-surface-hover);
+  --border-subtle: #282828;
+  --border-hover: #545454;
+  --border-focus: #bdbdbd;
+  --muted-light: #c5c5c5;
+  --text: var(--tf-copy);
+  --text-bright: #f5f5f5;
+  --purple: #c9c9c9;
+  --purple-bright: #e4e4e4;
+  --purple-glow: rgb(255 255 255 / 8%);
+  --indigo: #bdbdbd;
+  --emerald: #a8c9b2;
+  --emerald-glow: rgb(168 201 178 / 8%);
+  --amber: #d2ba88;
+  --rose: #d69a9a;
+  --cyan: #a9c5cc;
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 20%);
+  --shadow-md: 0 5px 16px rgb(0 0 0 / 20%);
+  --shadow-lg: 0 12px 30px rgb(0 0 0 / 24%);
+  --shadow-glow: 0 0 0 3px rgb(255 255 255 / 7%);
+  display: flex;
+  min-height: 100vh;
+  color: var(--tf-copy);
+  background: var(--tf-canvas);
+  background-image: none;
+  font-family: Inter, Cairo, "Plus Jakarta Sans", system-ui, sans-serif;
+}
+
+#root .taskflow-sidebar {
+  flex-basis: 256px;
+  width: 256px;
+  min-height: 100dvh;
+  padding: 14px 12px 10px;
+  color: var(--tf-copy);
+  border-color: #292929;
+  background: var(--tf-sidebar);
+  box-shadow: none;
+  backdrop-filter: none;
+}
+
+#root .taskflow-sidebar-header {
+  gap: 12px;
+  padding: 2px 3px 11px;
+}
+
+#root .taskflow-brand {
+  gap: 9px;
+  padding: 3px 5px;
+}
+
+#root .taskflow-brand-mark {
+  flex-basis: 32px;
+  width: 32px;
+  height: 32px;
+  color: #f1f1f1;
+  border: 1px solid #3b3b3b;
+  border-radius: 9px;
+  background: #272727;
+  box-shadow: none;
+}
+
+#root .taskflow-brand-copy strong {
+  color: #f1f1f1;
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  background: none;
+  -webkit-text-fill-color: currentColor;
+}
+
+#root .taskflow-brand-copy small {
+  color: var(--tf-copy-dim);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+}
+
+#root .taskflow-workspace-picker {
+  min-height: 44px;
+  padding: 6px 8px;
+  color: var(--tf-copy);
+  border-color: transparent;
+  border-radius: 9px;
+  background: transparent;
+}
+
+#root .taskflow-workspace-picker:hover,
+#root .taskflow-workspace-picker[aria-expanded="true"] {
+  border-color: transparent;
+  background: #242424;
+}
+
+#root :is(.taskflow-workspace-copy strong, .taskflow-profile-copy strong) {
+  color: #e7e7e7;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+#root :is(
+  .taskflow-workspace-copy small,
+  .taskflow-workspace-picker > svg,
+  .taskflow-sidebar-note-copy small,
+  .taskflow-profile-copy small,
+  .taskflow-profile > svg
+) {
+  color: #929292;
+  font-size: 10px;
+}
+
+#root :is(.taskflow-workspace-avatar, .taskflow-profile-avatar, .taskflow-top-avatar) {
+  color: #ededed;
+  border-color: #414141;
+  background: #2a2a2a;
+}
+
+#root .taskflow-sidebar-content {
+  gap: 13px;
+  padding-inline: 1px;
+}
+
+#root .taskflow-nav-group {
+  gap: 3px;
+}
+
+#root .taskflow-nav-group h2 {
+  margin: 0;
+  padding: 2px 9px 5px;
+  color: #818181;
+  font-size: 10px;
+  font-weight: 550;
+  letter-spacing: 0;
+}
+
+#root .taskflow-nav-item {
+  min-height: 35px;
+  gap: 9px;
+  padding: 6px 9px;
+  color: #c1c1c1;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 450;
+}
+
+#root .taskflow-nav-item svg {
+  width: 16px;
+  height: 16px;
+  color: #a4a4a4;
+}
+
+#root .taskflow-nav-item:hover {
+  color: #f2f2f2;
+  border-color: transparent;
+  background: #242424;
+}
+
+#root .taskflow-nav-item.is-active {
+  color: #f4f4f4;
+  border-color: transparent;
+  background: #292929;
+  box-shadow: none;
+}
+
+#root .taskflow-nav-item.is-active svg {
+  color: #ededed;
+}
+
+#root .taskflow-sidebar-note {
+  gap: 9px;
+  padding: 10px;
+  border-color: #303030;
+  border-radius: 10px;
+  background: #1d1d1d;
+}
+
+#root .taskflow-note-icon {
+  color: #d2d2d2;
+  background: #303030;
+}
+
+#root .taskflow-sidebar-note strong {
+  color: #e1e1e1;
+  font-size: 11px;
+}
+
+#root .taskflow-sidebar-note-copy button {
+  color: #d4d4d4;
+  font-size: 10px;
+}
+
+#root .taskflow-sidebar-footer {
+  gap: 8px;
+  padding-top: 9px;
+  border-color: #2b2b2b;
+}
+
+#root .taskflow-profile {
+  min-height: 42px;
+  color: var(--tf-copy);
+  border-color: transparent;
+  border-radius: 9px;
+  background: transparent;
+}
+
+#root .taskflow-profile:hover {
+  border-color: transparent;
+  background: #242424;
+}
+
+#root .taskflow-sidebar-footer-toggle {
+  width: 32px;
+  height: 32px;
+  color: #aaa;
+  border-color: transparent;
+  background: transparent;
+}
+
+#root .taskflow-sidebar-footer-toggle:hover {
+  color: #eee;
+  border-color: #333;
+  background: #242424;
+}
+
+#root .taskflow-3d-launcher {
+  min-height: 42px;
+  color: #dedede;
+  border-color: #343434;
+  border-radius: 9px;
+  background: #202020;
+}
+
+#root .taskflow-3d-launcher:hover {
+  border-color: #4a4a4a;
+  background: #292929;
+}
+
+#root .taskflow-3d-launcher small {
+  color: #999;
+}
+
+#root .taskflow-main {
+  min-width: 0;
+  color: var(--tf-copy);
+  background: var(--tf-canvas);
+  backdrop-filter: none;
+}
+
+#root .taskflow-topbar {
+  min-height: 52px;
+  gap: 11px;
+  padding-inline: clamp(14px, 2.2vw, 28px);
+  color: var(--tf-copy);
+  border-color: #262626;
+  background: rgb(16 16 16 / 96%);
+  box-shadow: none;
+  backdrop-filter: blur(12px);
+}
+
+#root .taskflow-breadcrumbs {
+  gap: 8px;
+  color: #858585;
+  font-size: 11px;
+}
+
+#root .taskflow-breadcrumbs strong {
+  padding: 4px 8px;
+  color: #dedede;
+  border: 0;
+  border-radius: 6px;
+  background: #242424;
+  font-weight: 550;
+}
+
+#root .taskflow-search {
+  width: min(230px, 24vw);
+  height: 33px;
+  color: #999;
+  border-color: #363636;
+  border-radius: 9px;
+  background: #202020;
+}
+
+#root .taskflow-search:focus-within {
+  border-color: #666;
+  box-shadow: 0 0 0 2px rgb(255 255 255 / 5%);
+}
+
+#root .taskflow-search input,
+#root .taskflow-search input::placeholder {
+  color: #c5c5c5;
+  font-size: 11px;
+}
+
+#root :is(.taskflow-icon-button, .taskflow-mobile-menu, .taskflow-sidebar-toggle) {
+  flex-basis: 33px;
+  width: 33px;
+  height: 33px;
+  color: #b5b5b5;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+}
+
+#root :is(.taskflow-icon-button, .taskflow-mobile-menu, .taskflow-sidebar-toggle):hover {
+  color: #f0f0f0;
+  border-color: #363636;
+  background: #252525;
+}
+
+#root .taskflow-top-avatar {
+  flex-basis: 30px;
+  width: 30px;
+  height: 30px;
+  border-color: #3b3b3b;
+  border-radius: 50%;
+  background: #292929;
+}
+
+#root .taskflow-page-content {
+  width: min(100%, 1480px);
+  padding: clamp(18px, 2.4vw, 30px) clamp(16px, 3vw, 42px) 28px;
+}
+
+#root .taskflow-app-footer {
+  margin-top: 26px;
+  padding-top: 12px;
+  color: #777;
+  border-color: #2b2b2b;
+  font-size: 9px;
+}
+
+#root .taskflow-app-footer i {
+  background: #a7bba9;
+}
+
+#root .taskflow-dashboard :is(
+  .welcome-banner,
+  .stat-card,
+  .panel,
+  .project-card,
+  .settings-card,
+  .planner-workbooks,
+  .ai-chat,
+  .provider-summary-card,
+  .provider-card,
+  .provider-item-card,
+  .planner-workbook-card,
+  .skills-card,
+  .help-provider-card,
+  .motion-controls,
+  .motion-preview-panel,
+  .architectural-controls,
+  .svg-logo-ai,
+  .svg-logo-toolbar,
+  .svg-logo-library,
+  .inline-form,
+  .speaking-avatar-panel,
+  .speaking-main-card,
+  .speaking-side-card,
+  .content-editing-panel,
+  .content-editing-card,
+  .flow-ai-panel,
+  .flow-node-editor,
+  .mcp-panel,
+  .mcp-featured-section,
+  .mcp-provider-strip
+) {
+  color: var(--tf-copy);
+  border-color: #303030;
+  border-radius: 12px;
+  background-color: var(--tf-surface);
+  background-image: none;
+  box-shadow: var(--shadow-sm);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+#root .taskflow-dashboard :is(
+  .panel,
+  .project-card,
+  .settings-card,
+  .stat-card,
+  .provider-summary-card,
+  .provider-item-card,
+  .planner-workbook-card,
+  .skills-card,
+  .help-provider-card,
+  .motion-controls,
+  .motion-preview-panel,
+  .architectural-controls,
+  .svg-logo-ai,
+  .svg-logo-toolbar,
+  .svg-logo-library,
+  .speaking-main-card,
+  .speaking-side-card,
+  .content-editing-panel,
+  .content-editing-card,
+  .flow-ai-panel,
+  .flow-node-editor
+):hover {
+  border-color: #414141;
+  box-shadow: var(--shadow-md);
+  transform: none;
+}
+
+#root .taskflow-dashboard :is(.welcome-banner, .brain-glow, .orbit, .floating-star) {
+  animation: none;
+}
+
+#root .taskflow-dashboard .welcome-banner {
+  min-height: 184px;
+  padding: clamp(20px, 3vw, 34px);
+  border-color: #343434;
+  background: #1b1b1b;
+}
+
+#root .taskflow-dashboard .welcome-copy h2 {
+  color: #f1f1f1;
+  background: none;
+  -webkit-text-fill-color: currentColor;
+  font-size: clamp(22px, 2.3vw, 29px);
+  letter-spacing: -0.035em;
+}
+
+#root .taskflow-dashboard .welcome-copy p,
+#root .taskflow-dashboard .panel-heading p,
+#root .taskflow-dashboard .section-heading p {
+  color: #a4a4a4;
+}
+
+#root .taskflow-dashboard .eyebrow {
+  color: #ccc;
+  border-color: #383838;
+  border-radius: 7px;
+  background: #272727;
+  letter-spacing: 0;
+}
+
+#root .taskflow-dashboard .banner-art {
+  width: 180px;
+  height: 140px;
+}
+
+#root .taskflow-dashboard .brain-glow {
+  width: 82px;
+  height: 82px;
+  color: #e4e4e4;
+  border-color: #424242;
+  border-radius: 22px;
+  background: #292929;
+  box-shadow: none;
+  transform: none;
+}
+
+#root .taskflow-dashboard .orbit {
+  border-color: #3b3b3b;
+}
+
+#root .taskflow-dashboard .floating-star {
+  color: #c2c2c2;
+  filter: none;
+}
+
+#root .taskflow-dashboard .stats-grid,
+#root .taskflow-dashboard .content-grid {
+  gap: 13px;
+  margin-block: 18px;
+}
+
+#root .taskflow-dashboard .stat-card {
+  min-height: 100px;
+  padding: 15px;
+  grid-template-columns: 36px minmax(0, 1fr);
+  column-gap: 11px;
+}
+
+#root .taskflow-dashboard .stat-icon {
+  width: 34px;
+  height: 34px;
+  color: #d4d4d4 !important;
+  border: 1px solid #3d3d3d !important;
+  border-radius: 9px;
+  background: #282828 !important;
+}
+
+#root .taskflow-dashboard .stat-card > strong {
+  color: #f0f0f0;
+  font-size: 22px;
+}
+
+#root .taskflow-dashboard .stat-card > span,
+#root .taskflow-dashboard .stat-card > small {
+  color: #a1a1a1;
+}
+
+#root .taskflow-dashboard :is(.panel, .project-card, .settings-card) {
+  padding: clamp(16px, 2vw, 22px);
+}
+
+#root .taskflow-dashboard :is(.panel-heading, .section-heading) {
+  margin-bottom: 15px;
+}
+
+#root .taskflow-dashboard :is(.panel-heading h3, .section-heading h2, .project-card h3) {
+  color: #ededed;
+  font-size: 15px;
+  font-weight: 620;
+  letter-spacing: -0.015em;
+}
+
+#root .taskflow-dashboard :is(.panel-heading .text-button, .project-card .text-button, .taskflow-sidebar-note-copy button) {
+  color: #d0d0d0;
+}
+
+#root .taskflow-dashboard .task-list li {
+  border-color: #303030;
+}
+
+#root .taskflow-dashboard .project-card > p {
+  color: #a0a0a0;
+}
+
+#root .taskflow-dashboard :is(
+  .primary-button,
+  .banner-button,
+  .planner-primary,
+  .planner-new-workbook,
+  .motion-generate,
+  .motion-continue,
+  .architectural-generate,
+  .skills-action-button,
+  .provider-submit,
+  .provider-btn-primary,
+  .ai-chat-send,
+  .svg-logo-save,
+  .svg-logo-ai-actions button,
+  .flow-action,
+  .content-editing-primary,
+  .mcp-primary-button
+) {
+  min-height: 35px;
+  padding: 7px 12px;
+  color: #141414;
+  border: 1px solid #dedede;
+  border-radius: 9px;
+  background: #e5e5e5;
+  box-shadow: none;
+  font-size: 12px;
+  font-weight: 600;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+#root .taskflow-dashboard :is(
+  .primary-button,
+  .banner-button,
+  .planner-primary,
+  .planner-new-workbook,
+  .motion-generate,
+  .motion-continue,
+  .architectural-generate,
+  .skills-action-button,
+  .provider-submit,
+  .provider-btn-primary,
+  .ai-chat-send,
+  .svg-logo-save,
+  .flow-action,
+  .content-editing-primary
+):hover:not(:disabled) {
+  color: #111;
+  border-color: #fff;
+  background: #fff;
+  box-shadow: none;
+  filter: none;
+  transform: none;
+}
+
+#root .taskflow-dashboard :is(button, input, textarea, select, a) {
+  font-family: inherit;
+}
+
+#root .taskflow-dashboard button {
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+#root .taskflow-dashboard button:disabled {
+  cursor: not-allowed;
+}
+
+#root .taskflow-dashboard :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]), textarea, select) {
+  color: var(--tf-copy);
+  border-color: #3b3b3b;
+  border-radius: 9px;
+  background-color: #141414;
+  box-shadow: none;
+}
+
+#root .taskflow-dashboard :is(input, textarea, select)::placeholder {
+  color: #858585;
+}
+
+#root .taskflow-dashboard :is(input, textarea, select):focus {
+  border-color: #747474;
+  outline-color: rgb(220 220 220 / 22%);
+  box-shadow: 0 0 0 2px rgb(255 255 255 / 5%);
+}
+
+#root .taskflow-dashboard :is(label, small, .muted, .field-hint) {
+  --muted: #a4a4a4;
+}
+
+#root .taskflow-dashboard :is(pre, code, .markdown-preview, .ai-chat-prose) {
+  color: #dedede;
+}
+
+#root .taskflow-dashboard table th {
+  color: #e2e2e2;
+  background: #252525;
+}
+
+#root .taskflow-dashboard table :is(th, td) {
+  border-color: #393939;
+}
+
+#root .taskflow-dashboard :is(
+  .provider-form-card,
+  .provider-item-card,
+  .provider-model-list,
+  .provider-security-note,
+  .planner-toolbar,
+  .planner-mode,
+  .planner-table-toolbar,
+  .architectural-debug,
+  .architectural-progress,
+  .motion-preview-panel,
+  .svg-logo-response,
+  .flow-editor-toolbar,
+  .flow-editor-hint,
+  .content-editing-output,
+  .content-editing-narration-preview,
+  .speaking-notice,
+  .speaking-feedback,
+  .ai-chat-history-panel,
+  .ai-chat-team-controls,
+  .ai-chat-team-log,
+  .ai-chat-mcp-proposal,
+  .mcp-connection-card,
+  .mcp-registry-card,
+  .mcp-featured-card
+) {
+  color: var(--tf-copy);
+  border-color: #343434;
+  border-radius: 10px;
+  background-color: #171717;
+  box-shadow: none;
+}
+
+#root .taskflow-dashboard :is(
+  .taskflow-dashboard button:focus-visible,
+  button:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible,
+  select:focus-visible,
+  a:focus-visible
+) {
+  outline: 2px solid var(--tf-focus);
+  outline-offset: 2px;
+}
+
+#root .auth-screen {
+  color: var(--tf-copy);
+  background: #101010;
+  background-image: none;
+}
+
+#root .auth-screen .auth-backdrop-mark {
+  display: none;
+}
+
+#root .glass-control-auth .glass-control-trigger {
+  color: #d4d4d4;
+  border-color: #303030;
+  border-radius: 9px;
+  background: #171717;
+  backdrop-filter: none;
+}
+
+#root .glass-control-auth .glass-control-trigger:hover {
+  border-color: #4a4a4a;
+  background: #242424;
+}
+
+#root .glass-control-panel {
+  color: var(--tf-copy);
+  border-color: #343434;
+  border-radius: 12px;
+  background: #1b1b1b;
+  box-shadow: 0 16px 40px rgb(0 0 0 / 35%);
+  backdrop-filter: none;
+}
+
+#root .auth-card {
+  max-width: 420px;
+  padding: clamp(26px, 4vw, 38px);
+  color: var(--tf-copy);
+  border: 1px solid #303030;
+  border-radius: 16px;
+  background: #1b1b1b;
+  box-shadow: 0 18px 48px rgb(0 0 0 / 25%);
+  backdrop-filter: none;
+}
+
+#root .auth-card::before {
+  display: none;
+}
+
+#root .auth-card :is(h1, h2) {
+  color: #f2f2f2;
+  font-size: 24px;
+  letter-spacing: -0.035em;
+}
+
+#root .auth-card :is(p, small) {
+  color: #a2a2a2;
+}
+
+#root .auth-card label {
+  color: #c4c4c4;
+  font-size: 12px;
+}
+
+#root .auth-card input {
+  color: var(--tf-copy);
+  border-color: #3c3c3c;
+  border-radius: 9px;
+  background: #121212;
+}
+
+#root .auth-submit,
+#root .auth-card > button:not(.auth-switch) {
+  color: #121212;
+  border: 1px solid #e8e8e8;
+  border-radius: 9px;
+  background: #e8e8e8;
+}
+
+#root .auth-switch {
+  color: #d5d5d5;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .taskflow-page-content {
+  width: 100%;
+  max-width: none;
+  min-height: 0;
+  padding: 0 clamp(14px, 3vw, 42px) 14px;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .taskflow-main {
+  min-height: 100dvh;
+  background: var(--tf-canvas);
+  background-image: none;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .taskflow-topbar {
+  background: #101010;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat {
+  min-height: min(820px, calc(100dvh - 76px));
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-heading {
+  min-height: 54px;
+  padding: 8px 0;
+  border-color: #242424;
+  background: transparent;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-title-icon,
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-empty > span,
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-message-avatar {
+  color: #dedede;
+  border: 1px solid #3a3a3a;
+  border-radius: 10px;
+  background: #252525;
+  box-shadow: none;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-heading h2 {
+  color: #efefef;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-heading p {
+  color: #969696;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-messages {
+  width: min(100%, 860px);
+  margin-inline: auto;
+  padding-inline: 12px;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-message.user .ai-chat-prose {
+  padding: 10px 14px;
+  color: #ededed;
+  border: 1px solid #303030;
+  border-radius: 18px;
+  background: #252525;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-message.assistant {
+  color: #e6e6e6;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-compose {
+  width: min(100%, 860px);
+  margin-inline: auto;
+  padding: 8px 10px;
+  border: 1px solid #414141;
+  border-radius: 22px;
+  background: #202020;
+  box-shadow: 0 5px 22px rgb(0 0 0 / 24%);
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-compose textarea {
+  color: #f0f0f0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-compose > button[type="submit"] {
+  color: #151515;
+  border: 0;
+  border-radius: 50%;
+  background: #e6e6e6;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-compose > button[type="submit"]:hover:not(:disabled) {
+  background: #fff;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-empty > span {
+  width: 42px;
+  height: 42px;
+  border-radius: 13px;
+}
+
+#root .taskflow-dashboard[data-page="Design"] .taskflow-main,
+#root .taskflow-dashboard[data-page="Design"] .taskflow-page-content {
+  background: var(--tf-canvas);
+}
+
+#root .taskflow-dashboard[data-page="Design"] .svg-logo-studio {
+  border-color: #303030;
+  border-radius: 12px;
+  background: #171717;
+}
+
+#root .taskflow-dashboard[data-page="Microcontrollers"] .taskflow-page-content,
+#root .taskflow-dashboard[data-page="Motion Graphics"] .taskflow-page-content,
+#root .taskflow-dashboard[data-page="Content Editing"] .taskflow-page-content,
+#root .taskflow-dashboard[data-page="Architectural Plan"] .taskflow-page-content {
+  width: min(100%, 1500px);
+}
+
+#root .taskflow-dashboard :is(.ai-chat, .planner-page, .architectural-studio, .content-editing-studio, .microcontroller-studio, .motion-graphics-studio, .mcp-page) {
+  --border: #343434;
+  --panel: #1b1b1b;
+  --text: #ececec;
+  --text-bright: #f5f5f5;
+  --muted: #a4a4a4;
+  --muted-light: #c4c4c4;
+  --purple: #d0d0d0;
+  --purple-bright: #ededed;
+  --purple-glow: rgb(255 255 255 / 8%);
+}
+
+@media (max-width: 1050px) {
+  #root .taskflow-sidebar {
+    flex-basis: 238px;
+    width: 238px;
+  }
+
+  #root .taskflow-topbar {
+    padding-inline: 16px;
+  }
+}
+
+@media (max-width: 780px) {
+  #root .taskflow-dashboard {
+    min-height: 100dvh;
+  }
+
+  #root .taskflow-sidebar {
+    width: min(280px, calc(100vw - 42px));
+    padding: 13px 11px 10px;
+    background: #171717;
+    box-shadow: 8px 0 30px rgb(0 0 0 / 35%);
+  }
+
+  #root .taskflow-topbar {
+    min-height: 50px;
+    padding-inline: 10px;
+    gap: 7px;
+  }
+
+  #root .taskflow-page-content {
+    padding: 17px 12px 22px;
+  }
+
+  #root .taskflow-dashboard[data-page="AI Chat"] .taskflow-page-content {
+    padding-inline: 10px;
+  }
+
+  #root .taskflow-dashboard .stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  #root .taskflow-dashboard .content-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  #root .taskflow-dashboard .welcome-banner {
+    min-height: 0;
+    padding: 20px;
+  }
+}
+
+@media (max-width: 520px) {
+  #root .taskflow-dashboard .banner-art {
+    display: none;
+  }
+
+  #root .taskflow-dashboard .stats-grid {
+    gap: 9px;
+  }
+
+  #root .taskflow-dashboard .stat-card {
+    min-height: 88px;
+    padding: 11px;
+  }
+
+  #root .taskflow-dashboard .taskflow-search {
+    width: 32px;
+    height: 32px;
+    padding-inline: 7px;
+  }
+
+  #root .taskflow-dashboard .taskflow-search:focus-within {
+    width: min(180px, 40vw);
+  }
+
+  #root .taskflow-dashboard .taskflow-app-footer {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 5px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
