@@ -1,5 +1,11 @@
 # Third-party notices
 
+## Aedifex editor
+
+Source: https://github.com/TangSY/aedifex
+
+The source snapshot in `vendor/aedifex` includes local TaskFlow integration changes and is distributed under the upstream MIT License. See `vendor/aedifex/LICENSE` for the copyright notice and full license terms.
+
 ## SVG-Edit 7.4.2
 
 Source: https://github.com/SVG-Edit/svgedit
