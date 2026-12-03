@@ -2,20 +2,19 @@ import { useEffect, useRef, useState } from "react";
 import { Clapperboard, Code2, ExternalLink, Headphones, ImagePlus, LoaderCircle, Mic, Search, Sparkles, Square, Trash2, Upload, Video, WandSparkles } from "lucide-react";
 import { API_BASE, apiFetch, deliverArtifactToTelegram, sanitizeArtifactFilename } from "./api";
 import "./MotionGraphicsStudio.css";
+import { repairInvalidLines, type LineRepairIssue } from "./lineRepair";
+import { requestLineRepair } from "./lineRepairApi";
 import { useLanguage, translate } from "./localization";
 import {
   formatW2MProject,
   parseW2MProject,
   validateOpenFilmProject as validateProject,
+  W2MCompileError,
   type OpenFilmProject,
 } from "./motionW2M";
 
 const AI_IDLE_TIMEOUT_MS = 120_000;
 const MAX_AUTOMATIC_W2M_REPAIRS = 2;
-
-function w2mRepairPrompt(diagnostics: string, source: string): string {
-  return `The complete W2M/2 source below failed compilation. Repair every compiler diagnostic and return the entire corrected W2M/2 program only. Preserve the intended project and all valid HTML content. Do not explain or return a patch.\n\nCOMPILER DIAGNOSTICS:\n${diagnostics}\n\nSOURCE TO REPAIR:\n${source}`;
-}
 
 type Provider = { id: string; name: string; model: string; is_default: boolean };
 type ImageAsset = { id: string; title: string; thumbnail: string; sourceUrl: string; credit: string; license: string };
@@ -27,8 +26,6 @@ type PendingContinuation = {
   reply: string;
   attempt: number;
   images: string[];
-  repairPrompt?: string;
-  repairing?: boolean;
 };
 type AiResponseLog = { attempt: number; status: string; reply: string; error?: string };
 type Voiceover = { file: File; url: string; duration: number };
@@ -716,28 +713,15 @@ export default function MotionGraphicsStudio({
       setAiResponses([]);
       setCombinedReply("");
       setPendingContinuation(null);
-    } else if (continuation.repairPrompt && !continuation.repairing) {
-      setCombinedReply("");
     }
 
     let attempt = continuation?.attempt ?? 0;
-    let fullReply = continuation?.repairPrompt && !continuation.repairing ? "" : continuation?.reply ?? "";
+    let fullReply = continuation?.reply ?? "";
     let attemptReply = "";
-    let locallyRepairable = false;
     let automaticRepairCount = 0;
-    if (continuation?.repairPrompt && !continuation.repairing) {
-      try {
-        parseW2MProject(continuation.reply);
-        fullReply = continuation.reply;
-        locallyRepairable = true;
-      } catch {
-        // Keep the compiler-guided provider repair for programs that remain invalid.
-      }
-    }
     const requestProviderId = continuation?.providerId ?? providerId;
     let activeProjectId = projectId;
-    let message = continuation?.repairPrompt ?? continuation?.message ?? "";
-    let repairPrompt = continuation?.repairPrompt;
+    let message = continuation?.message ?? "";
     let compileFailure: string | null = null;
     const attachReferenceImages = providerImageSupport !== "no";
     let characterDescriptions: string[] = [];
@@ -767,7 +751,7 @@ export default function MotionGraphicsStudio({
       setProject(requestProject);
       setProgress("يحلل مستوى صوت الفويس أوفر محليًا لتحديد الفواصل الهادئة...");
       const audioAnalysis = await analyzeVoiceover(activeProjectId);
-      message = continuation?.repairPrompt ?? continuation?.message ?? projectPrompt(
+      message = continuation?.message ?? projectPrompt(
         editInstruction?.trim() || topic.trim(),
         project ? requestProject : null,
         imageAssets,
@@ -782,9 +766,7 @@ export default function MotionGraphicsStudio({
         requestedDuration,
         durationCustomized,
       );
-      if (!continuation) fullReply = "";
-
-      while (!locallyRepairable) {
+      while (true) {
         compileFailure = null;
         attempt += 1;
         attemptReply = "";
@@ -793,8 +775,8 @@ export default function MotionGraphicsStudio({
           ? `Continue this exact W2M/2 document from its last character. Return only the missing suffix; do not repeat its header, restart the project, or duplicate existing HTML. Finish every block and end with END PROJECT followed by END W2M.\n\n${fullReply}`
           : message;
         setProgress(attempt === 1
-          ? repairPrompt ? "الذكاء الاصطناعي يصلح أخطاء W2M وفق التشخيص..." : "الذكاء الاصطناعي يبني صفحات المشاهد الأصلية داخل مشروع OpenFilm..."
-          : repairPrompt ? "الذكاء الاصطناعي يكمل إصلاح صيغة W2M..." : "الذكاء الاصطناعي يكمل حزمة المشروع من موضع التوقف...");
+          ? "الذكاء الاصطناعي يبني صفحات المشاهد الأصلية داخل مشروع OpenFilm..."
+          : "الذكاء الاصطناعي يكمل حزمة المشروع من موضع التوقف...");
         const controller = new AbortController();
         const sendPrompt = (messageText: string, images: string[]) => apiFetch(`${API_BASE}/api/chat/stream`, {
           method: "POST",
@@ -806,7 +788,7 @@ export default function MotionGraphicsStudio({
             images,
             system_prompt: `You are a senior motion-graphics director and OpenFilm project editor. Treat W2M/2 as a strict programming language with a fixed grammar. ${requestImages.length
               ? "Study attached reference frames as visual direction, not content to copy."
-              : "Use any local Florence-2 frame descriptions in the message as visual direction."} Create original, highly art-directed scenes directly in the supplied OpenFilm project, follow its timeline and window.film.frame(t) protocol exactly, use local low-volume voiceover timing notes to pace visual beats, and return only a complete W2M/2 program. If asked to repair compiler diagnostics, fix every listed diagnostic and return the entire corrected program, not a patch or explanation.`,
+              : "Use any local Florence-2 frame descriptions in the message as visual direction."} Create original, highly art-directed scenes directly in the supplied OpenFilm project, follow its timeline and window.film.frame(t) protocol exactly, use local low-volume voiceover timing notes to pace visual beats, and return only a complete W2M/2 program.`,
             temperature: 0.7,
             max_tokens: 12000,
           }),
@@ -909,13 +891,35 @@ export default function MotionGraphicsStudio({
           parseW2MProject(fullReply);
         } catch (reason) {
           compileFailure = reason instanceof Error ? reason.message : "تعذر ترجمة برنامج W2M.";
-          if (automaticRepairCount < MAX_AUTOMATIC_W2M_REPAIRS) {
+          const diagnostics: LineRepairIssue[] = reason instanceof W2MCompileError
+            ? reason.diagnostics.map(({ code, line, message }) => ({ message: `${code}: ${message}`, lines: [line] }))
+            : [];
+          if (diagnostics.length && automaticRepairCount < MAX_AUTOMATIC_W2M_REPAIRS) {
             automaticRepairCount += 1;
-            repairPrompt = w2mRepairPrompt(compileFailure, fullReply);
-            message = repairPrompt;
-            fullReply = "";
-            setError("");
-            continue;
+            setProgress("يصلح أسطر W2M المتأثرة فقط ثم يعيد فحص الحزمة...");
+            const repaired = await repairInvalidLines(
+              fullReply,
+              diagnostics,
+              (repairPrompt) => requestLineRepair(requestProviderId, repairPrompt),
+              (candidate): LineRepairIssue[] => {
+                try {
+                  parseW2MProject(candidate);
+                  return [];
+                } catch (caught) {
+                  if (caught instanceof W2MCompileError) {
+                    return caught.diagnostics.map(({ code, line, message }) => ({
+                      message: `${code}: ${message}`,
+                      lines: [line],
+                    }));
+                  }
+                  return [{ message: caught instanceof Error ? caught.message : "تعذر ترجمة مشروع OpenFilm.", lines: [] }];
+                }
+              },
+            );
+            fullReply = repaired.source;
+            setCombinedReply(fullReply);
+            compileFailure = null;
+            break;
           }
           throw reason;
         }
@@ -949,31 +953,18 @@ export default function MotionGraphicsStudio({
     } catch (reason) {
       const detail = reason instanceof Error ? reason.message : "تعذر تحرير مشروع OpenFilm.";
       setError(detail);
-      if (fullReply.trim() || repairPrompt) {
-        if (compileFailure) {
-          repairPrompt = w2mRepairPrompt(compileFailure, fullReply);
-          setPendingContinuation({
-            providerId: requestProviderId,
-            message,
-            reply: fullReply,
-            attempt,
-            images: requestImages,
-            repairPrompt,
-            repairing: false,
-          });
-          updateLog(attempt, { status: "أخطاء ترجمة؛ يمكن إصلاح W2M", error: detail });
-        } else {
-          setPendingContinuation({
-            providerId: requestProviderId,
-            message,
-            reply: fullReply,
-            attempt,
-            images: requestImages,
-            repairPrompt,
-            repairing: Boolean(repairPrompt && attemptReply.trim()),
-          });
-          updateLog(attempt, { status: "متوقف؛ المشروع محفوظ للمتابعة", error: detail });
-        }
+      if (compileFailure) {
+        setPendingContinuation(null);
+        updateLog(attempt, { status: "لم يُحفظ المشروع؛ تعذر إصلاح الأخطاء بأمان", error: detail });
+      } else if (fullReply.trim()) {
+        setPendingContinuation({
+          providerId: requestProviderId,
+          message,
+          reply: fullReply,
+          attempt,
+          images: requestImages,
+        });
+        updateLog(attempt, { status: "متوقف؛ المشروع محفوظ للمتابعة", error: detail });
       } else if (attempt > 0) {
         updateLog(attempt, { status: "فشل الطلب", error: detail });
       }
@@ -1144,7 +1135,7 @@ export default function MotionGraphicsStudio({
           </button>
           {pendingContinuation && <button className="motion-continue" type="button" onClick={() => void generate(undefined, pendingContinuation)} disabled={generating}>
             {generating ? <LoaderCircle className="motion-spin" size={17} /> : <WandSparkles size={17} />}
-            {translate(pendingContinuation.repairPrompt && !pendingContinuation.repairing ? "أصلح أخطاء W2M" : "أكمل من موضع التوقف", language)}
+            {translate("أكمل من موضع التوقف", language)}
           </button>}
           {progress && <div className="motion-generation-progress" role="status">{translate(progress, language)}</div>}
           {error && <div className="motion-error" role="alert">{translate(error, language)}</div>}

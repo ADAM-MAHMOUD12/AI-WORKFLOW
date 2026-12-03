@@ -1,152 +1,152 @@
 :root {
-  color-scheme: light;
-  --bg: #f1f4f8;
-  --bg-subtle: #e8edf4;
-  --panel: #ffffff;
-  --panel-solid: #ffffff;
-  --panel-hover: #f3f6fb;
-  --border: #d7dfe9;
-  --border-subtle: #e5eaf1;
-  --border-hover: #8da7e8;
-  --border-focus: #315fd5;
-  --muted: #53647b;
-  --muted-light: #40536b;
-  --text: #1b2b42;
-  --text-bright: #142238;
-  --purple: #315fd5;
-  --purple-bright: #244cb8;
-  --purple-glow: rgb(49 95 213 / 12%);
-  --indigo: #315fd5;
-  --emerald: #15806d;
-  --emerald-glow: rgb(21 128 109 / 12%);
-  --amber: #a85e13;
-  --rose: #b42332;
-  --cyan: #176f96;
-  --shadow-sm: 0 1px 3px rgb(22 39 64 / 7%);
-  --shadow-md: 0 8px 22px rgb(22 39 64 / 8%);
-  --shadow-lg: 0 18px 42px rgb(22 39 64 / 12%);
-  --shadow-glow: 0 0 0 3px rgb(49 95 213 / 12%);
+  color-scheme: dark;
+  --bg: #111216;
+  --bg-subtle: #191a1f;
+  --panel: #202127;
+  --panel-solid: #202127;
+  --panel-hover: #2a2b32;
+  --border: #393a42;
+  --border-subtle: #2c2d34;
+  --border-hover: #789c8c;
+  --border-focus: #9acbb4;
+  --muted: #a2a3ac;
+  --muted-light: #c1c2c9;
+  --text: #e5e5e8;
+  --text-bright: #f5f5f6;
+  --purple: #92bca9;
+  --purple-bright: #aed5c2;
+  --purple-glow: rgb(132 188 160 / 13%);
+  --indigo: #91b6a2;
+  --emerald: #78ba9b;
+  --emerald-glow: rgb(120 186 155 / 13%);
+  --amber: #d2ae6b;
+  --rose: #df8581;
+  --cyan: #85b7bd;
+  --shadow-sm: 0 1px 3px rgb(0 0 0 / 18%);
+  --shadow-md: 0 8px 22px rgb(0 0 0 / 22%);
+  --shadow-lg: 0 18px 42px rgb(0 0 0 / 32%);
+  --shadow-glow: 0 0 0 3px rgb(132 188 160 / 14%);
 }
 
 html {
-  background: #f1f4f8;
-  scrollbar-color: #b8c5d6 #edf1f6;
+  background: #111216;
+  scrollbar-color: #55565f #202127;
 }
 
 * {
-  scrollbar-color: #9aaac0 #e8edf4;
+  scrollbar-color: #55565f #202127;
   scrollbar-width: thin;
 }
 
 *::-webkit-scrollbar-track {
-  background: #e8edf4;
+  background: #202127;
 }
 
 *::-webkit-scrollbar-thumb {
-  background: #8b9bb3;
-  border: 1px solid #e8edf4;
+  background: #55565f;
+  border: 1px solid #202127;
 }
 
 *::-webkit-scrollbar-thumb:hover {
-  background: #315fd5;
+  background: #92bca9;
 }
 
 body {
-  color: #1b2b42;
-  background: #f1f4f8;
+  color: #e5e5e8;
+  background: #111216;
   background-image: none;
   background-attachment: initial;
 }
 
 ::selection {
-  color: #ffffff;
-  background: #315fd5;
+  color: #111216;
+  background: #92bca9;
 }
 
 .taskflow-dashboard {
   --radius: 0.7rem;
-  --background: #f1f4f8;
-  --foreground: #1b2b42;
-  --card: #ffffff;
-  --card-foreground: #1b2b42;
-  --popover: #ffffff;
-  --popover-foreground: #1b2b42;
-  --primary: #315fd5;
-  --primary-foreground: #ffffff;
-  --secondary: #e8edf4;
-  --secondary-foreground: #1b2b42;
-  --muted: #e8edf4;
-  --muted-foreground: #53647b;
-  --accent: #eaf0fb;
-  --accent-foreground: #244cb8;
-  --destructive: #b42332;
-  --border: #d7dfe9;
-  --input: #c6d0dd;
-  --ring: #315fd5;
-  --chart-1: #315fd5;
-  --chart-2: #15806d;
-  --chart-3: #a85e13;
-  --chart-4: #7653a6;
-  --chart-5: #b04457;
-  --sidebar: #172841;
-  --sidebar-foreground: #f4f7fc;
-  --sidebar-primary: #426bdb;
-  --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #233a58;
-  --sidebar-accent-foreground: #ffffff;
-  --sidebar-border: rgb(220 232 247 / 13%);
-  --sidebar-ring: #91aaf0;
+  --background: #111216;
+  --foreground: #e5e5e8;
+  --card: #202127;
+  --card-foreground: #e5e5e8;
+  --popover: #202127;
+  --popover-foreground: #e5e5e8;
+  --primary: #92bca9;
+  --primary-foreground: #131714;
+  --secondary: #24252b;
+  --secondary-foreground: #e5e5e8;
+  --muted: #24252b;
+  --muted-foreground: #a2a3ac;
+  --accent: #28332e;
+  --accent-foreground: #aed5c2;
+  --destructive: #a94d50;
+  --border: #393a42;
+  --input: #44454e;
+  --ring: #92bca9;
+  --chart-1: #92bca9;
+  --chart-2: #78ba9b;
+  --chart-3: #d2ae6b;
+  --chart-4: #a69ac5;
+  --chart-5: #df8581;
+  --sidebar: #17181d;
+  --sidebar-foreground: #e5e5e8;
+  --sidebar-primary: #92bca9;
+  --sidebar-primary-foreground: #131714;
+  --sidebar-accent: #25272d;
+  --sidebar-accent-foreground: #f5f5f6;
+  --sidebar-border: rgb(255 255 255 / 9%);
+  --sidebar-ring: #aed5c2;
   --bg: var(--background);
-  --bg-subtle: #e8edf4;
-  --panel: #ffffff;
-  --panel-solid: #ffffff;
-  --panel-hover: #f3f6fb;
-  --border-subtle: #e5eaf1;
-  --border-hover: #8da7e8;
-  --border-focus: #315fd5;
-  --muted-light: #40536b;
-  --text: #1b2b42;
-  --text-bright: #142238;
-  --purple: #315fd5;
-  --purple-bright: #244cb8;
-  --purple-glow: rgb(49 95 213 / 12%);
-  --cyan: #176f96;
-  --shadow-sm: 0 1px 3px rgb(22 39 64 / 7%);
-  --shadow-md: 0 8px 22px rgb(22 39 64 / 8%);
-  --shadow-lg: 0 18px 42px rgb(22 39 64 / 12%);
-  --shadow-glow: 0 0 0 3px rgb(49 95 213 / 12%);
-  color: #1b2b42;
-  background: #f1f4f8;
+  --bg-subtle: #191a1f;
+  --panel: #202127;
+  --panel-solid: #202127;
+  --panel-hover: #2a2b32;
+  --border-subtle: #2c2d34;
+  --border-hover: #789c8c;
+  --border-focus: #9acbb4;
+  --muted-light: #c1c2c9;
+  --text: #e5e5e8;
+  --text-bright: #f5f5f6;
+  --purple: #92bca9;
+  --purple-bright: #aed5c2;
+  --purple-glow: rgb(132 188 160 / 13%);
+  --cyan: #85b7bd;
+  --shadow-sm: 0 1px 3px rgb(0 0 0 / 18%);
+  --shadow-md: 0 8px 22px rgb(0 0 0 / 22%);
+  --shadow-lg: 0 18px 42px rgb(0 0 0 / 32%);
+  --shadow-glow: 0 0 0 3px rgb(132 188 160 / 14%);
+  color: #e5e5e8;
+  background: #111216;
   font-family: Inter, Cairo, system-ui, sans-serif;
 }
 
 .taskflow-sidebar {
-  color: #f4f7fc;
-  background: #172841;
-  border-color: rgb(220 232 247 / 13%);
+  color: #e5e5e8;
+  background: #17181d;
+  border-color: rgb(255 255 255 / 9%);
 }
 
 .taskflow-brand-mark {
-  color: #ffffff;
-  background: #315fd5;
+  color: #131714;
+  background: #92bca9;
   border: 1px solid rgb(255 255 255 / 14%);
   border-radius: 10px;
 }
 
 .taskflow-brand-copy small {
-  color: #b5c3d6;
+  color: #a2a3ac;
 }
 
 .taskflow-workspace-picker {
-  color: #f4f7fc;
-  background: #1d314d;
-  border-color: rgb(220 232 247 / 16%);
+  color: #e5e5e8;
+  background: #202127;
+  border-color: rgb(255 255 255 / 11%);
 }
 
 .taskflow-workspace-picker:hover,
 .taskflow-workspace-picker[aria-expanded="true"] {
-  background: #233a58;
-  border-color: #6f8de0;
+  background: #2a2b32;
+  border-color: #789c8c;
 }
 
 .taskflow-workspace-copy small,
@@ -799,49 +799,49 @@ body {
   background: transparent;
 }
 
-/* Dark creative-workspace palette, with color reserved for active states and work. */
+/* Quiet charcoal palette with a restrained sea-glass accent. */
 :root {
   color-scheme: dark;
-  --bg: #11131a;
-  --bg-subtle: #191b24;
-  --panel: #1d202a;
-  --panel-solid: #20232e;
-  --panel-hover: #282b38;
-  --border: #343744;
-  --border-subtle: #292c36;
-  --border-hover: #7466a7;
-  --border-focus: #b8a8ff;
-  --muted: #b3b3c2;
-  --muted-light: #d0cfdb;
-  --text: #eeedf5;
-  --text-bright: #faf9ff;
-  --purple: #b8a8ff;
-  --purple-bright: #ccbeff;
-  --purple-glow: rgb(184 168 255 / 14%);
-  --indigo: #b8a8ff;
-  --emerald: #91e2d3;
-  --emerald-glow: rgb(145 226 211 / 14%);
-  --amber: #eac889;
-  --rose: #eba6c6;
-  --cyan: #91e2d3;
+  --bg: #111216;
+  --bg-subtle: #191a1f;
+  --panel: #202127;
+  --panel-solid: #202127;
+  --panel-hover: #2a2b32;
+  --border: #393a42;
+  --border-subtle: #2c2d34;
+  --border-hover: #789c8c;
+  --border-focus: #9acbb4;
+  --muted: #a2a3ac;
+  --muted-light: #c1c2c9;
+  --text: #e5e5e8;
+  --text-bright: #f5f5f6;
+  --purple: #92bca9;
+  --purple-bright: #aed5c2;
+  --purple-glow: rgb(132 188 160 / 13%);
+  --indigo: #91b6a2;
+  --emerald: #78ba9b;
+  --emerald-glow: rgb(120 186 155 / 13%);
+  --amber: #d2ae6b;
+  --rose: #df8581;
+  --cyan: #85b7bd;
   --shadow-sm: 0 2px 8px rgb(0 0 0 / 22%);
   --shadow-md: 0 12px 32px rgb(0 0 0 / 28%);
   --shadow-lg: 0 24px 60px rgb(0 0 0 / 34%);
-  --shadow-glow: 0 0 0 3px rgb(184 168 255 / 18%);
+  --shadow-glow: 0 0 0 3px rgb(132 188 160 / 14%);
 }
 
 html,
 body {
   color-scheme: dark;
-  color: #eeedf5;
-  background: #11131a;
-  scrollbar-color: #494957 #191b24;
+  color: #e5e5e8;
+  background: #111216;
+  scrollbar-color: #55565f #202127;
 }
 
 body {
   background-image:
-    radial-gradient(ellipse at 82% 4%, rgb(114 91 169 / 12%), transparent 34rem),
-    radial-gradient(ellipse at 8% 95%, rgb(62 125 132 / 8%), transparent 32rem);
+    radial-gradient(ellipse at 82% 4%, rgb(114 148 132 / 10%), transparent 34rem),
+    radial-gradient(ellipse at 8% 95%, rgb(62 125 132 / 7%), transparent 32rem);
   background-attachment: fixed;
 }
 
@@ -859,63 +859,63 @@ body {
 }
 
 *::-webkit-scrollbar-thumb:hover {
-  background: #8d7dc5;
+  background: #92bca9;
 }
 
 .taskflow-dashboard {
-  --background: #11131a;
-  --foreground: #eeedf5;
-  --card: #1b1e27;
-  --card-foreground: #eeedf5;
-  --popover: #20232e;
-  --popover-foreground: #f5f3fa;
-  --primary: #c2b5ff;
-  --primary-foreground: #191622;
-  --secondary: #282b36;
-  --secondary-foreground: #e9e7f2;
-  --muted: #252833;
-  --muted-foreground: #b3b3c2;
-  --accent: #302d3b;
-  --accent-foreground: #d5caff;
-  --destructive: #e88b9b;
-  --border: #343744;
-  --input: #414452;
-  --ring: #b8a8ff;
+  --background: #111216;
+  --foreground: #e5e5e8;
+  --card: #202127;
+  --card-foreground: #e5e5e8;
+  --popover: #202127;
+  --popover-foreground: #f5f5f6;
+  --primary: #92bca9;
+  --primary-foreground: #131714;
+  --secondary: #24252b;
+  --secondary-foreground: #e5e5e8;
+  --muted: #24252b;
+  --muted-foreground: #a2a3ac;
+  --accent: #28332e;
+  --accent-foreground: #aed5c2;
+  --destructive: #df8581;
+  --border: #393a42;
+  --input: #44454e;
+  --ring: #92bca9;
   --sidebar: #15171e;
-  --sidebar-foreground: #eeedf5;
-  --sidebar-primary: #c2b5ff;
-  --sidebar-primary-foreground: #191622;
-  --sidebar-accent: #272832;
-  --sidebar-accent-foreground: #f1eff7;
-  --sidebar-border: #2b2d37;
-  --sidebar-ring: #b8a8ff;
-  --bg: #11131a;
-  --bg-subtle: #191b24;
-  --panel: #1b1e27;
-  --panel-solid: #20232e;
-  --panel-hover: #282b36;
-  --border-subtle: #292c36;
-  --border-hover: #7466a7;
-  --border-focus: #b8a8ff;
-  --muted-light: #d0cfdb;
-  --text: #eeedf5;
-  --text-bright: #faf9ff;
-  --purple: #b8a8ff;
-  --purple-bright: #ccbeff;
-  --purple-glow: rgb(184 168 255 / 14%);
-  --cyan: #91e2d3;
+  --sidebar-foreground: #e5e5e8;
+  --sidebar-primary: #92bca9;
+  --sidebar-primary-foreground: #131714;
+  --sidebar-accent: #25272d;
+  --sidebar-accent-foreground: #f5f5f6;
+  --sidebar-border: rgb(255 255 255 / 9%);
+  --sidebar-ring: #aed5c2;
+  --bg: #111216;
+  --bg-subtle: #191a1f;
+  --panel: #202127;
+  --panel-solid: #202127;
+  --panel-hover: #2a2b32;
+  --border-subtle: #2c2d34;
+  --border-hover: #789c8c;
+  --border-focus: #9acbb4;
+  --muted-light: #c1c2c9;
+  --text: #e5e5e8;
+  --text-bright: #f5f5f6;
+  --purple: #92bca9;
+  --purple-bright: #aed5c2;
+  --purple-glow: rgb(132 188 160 / 13%);
+  --cyan: #85b7bd;
   --shadow-sm: 0 2px 8px rgb(0 0 0 / 22%);
   --shadow-md: 0 12px 32px rgb(0 0 0 / 28%);
   --shadow-lg: 0 24px 60px rgb(0 0 0 / 34%);
-  --shadow-glow: 0 0 0 3px rgb(184 168 255 / 18%);
-  color: #eeedf5;
-  background: #11131a;
+  --shadow-glow: 0 0 0 3px rgb(132 188 160 / 14%);
+  color: #e5e5e8;
+  background: #111216;
 }
 
 .taskflow-sidebar {
-  color: #eeedf5;
-  background: #15171e;
-  border-color: #2b2d37;
+  color: #e5e5e8;
+  background: #17181d;
+  border-color: rgb(255 255 255 / 9%);
 }
 
 .taskflow-brand-mark {

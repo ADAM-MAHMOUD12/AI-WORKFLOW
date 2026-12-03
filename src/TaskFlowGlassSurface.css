@@ -723,3 +723,146 @@
     backdrop-filter: none;
   }
 }
+
+.taskflow-dashboard {
+  --background: #111216;
+  --foreground: #e5e5e8;
+  --card: #202127;
+  --card-foreground: #e5e5e8;
+  --popover: #202127;
+  --popover-foreground: #f5f5f6;
+  --primary: #92bca9;
+  --primary-foreground: #131714;
+  --secondary: #24252b;
+  --secondary-foreground: #e5e5e8;
+  --muted: #24252b;
+  --muted-foreground: #a2a3ac;
+  --accent: #28332e;
+  --accent-foreground: #aed5c2;
+  --border: #393a42;
+  --input: #44454e;
+  --ring: #92bca9;
+  --bg: #111216;
+  --bg-subtle: #191a1f;
+  --panel: #202127;
+  --panel-solid: #202127;
+  --panel-hover: #2a2b32;
+  --border-subtle: #2c2d34;
+  --border-hover: #789c8c;
+  --border-focus: #9acbb4;
+  --muted-light: #c1c2c9;
+  --text: #e5e5e8;
+  --text-bright: #f5f5f6;
+  --purple: #92bca9;
+  --purple-bright: #aed5c2;
+  --purple-glow: rgb(132 188 160 / 13%);
+  color: #e5e5e8;
+}
+
+.taskflow-dashboard :is(.taskflow-sidebar, .taskflow-main, .taskflow-topbar) {
+  color: var(--text);
+}
+
+.taskflow-dashboard .taskflow-sidebar {
+  background: color-mix(in srgb, #17181d var(--glass-opacity, 34%), transparent);
+  border-color: rgb(255 255 255 / 9%);
+}
+
+.taskflow-dashboard .taskflow-nav-item.is-active {
+  color: #f5f5f6;
+  border-color: rgb(146 188 169 / 24%);
+  background: rgb(56 79 68 / 40%);
+  box-shadow: inset 3px 0 0 #92bca9;
+}
+
+.taskflow-dashboard[dir="rtl"] .taskflow-nav-item.is-active {
+  box-shadow: inset -3px 0 0 #92bca9;
+}
+
+.taskflow-dashboard .taskflow-page-content {
+  color: var(--text);
+}
+
+.taskflow-dashboard .taskflow-page-content :is(h1, h2, h3, h4) {
+  color: var(--text-bright);
+}
+
+.taskflow-dashboard .taskflow-page-content :is(p, label, small):not([role="alert"], .error, .warning, .success) {
+  color: var(--muted-light);
+}
+
+.taskflow-dashboard .taskflow-page-content :is(input, textarea, select) {
+  color: var(--text);
+  background-color: rgb(18 19 24 / 65%);
+  border-color: rgb(255 255 255 / 14%);
+}
+
+.taskflow-dashboard .taskflow-page-content :is(input, textarea, select):focus {
+  border-color: #92bca9;
+  box-shadow: 0 0 0 3px rgb(146 188 169 / 14%);
+}
+
+.taskflow-dashboard .taskflow-page-content :is(.primary-button, .banner-button, .planner-new-workbook, .motion-generate, .motion-continue, .architectural-generate, .skills-action-button, .provider-submit, .ai-chat-send, .svg-logo-save) {
+  color: #131714;
+  border-color: #92bca9;
+  background: #92bca9;
+  transition: transform 160ms ease, filter 160ms ease, box-shadow 160ms ease;
+}
+
+.taskflow-dashboard .taskflow-page-content :is(.primary-button, .banner-button, .planner-new-workbook, .motion-generate, .motion-continue, .architectural-generate, .skills-action-button, .provider-submit, .ai-chat-send, .svg-logo-save):hover:not(:disabled) {
+  color: #101512;
+  border-color: #aed5c2;
+  background: #aed5c2;
+  transform: translateY(-1px);
+}
+
+.taskflow-dashboard :is(button, input, textarea, select, a):focus-visible {
+  outline-color: #92bca9;
+}
+
+.auth-screen {
+  color: #e5e5e8;
+  background-color: #111216;
+}
+
+.auth-card {
+  color: #e5e5e8;
+  background: rgb(32 33 39 / 92%);
+  border-color: #393a42;
+}
+
+.auth-card :is(p, small) {
+  color: #a2a3ac;
+}
+
+.auth-card input {
+  color: #e5e5e8;
+  background: #17181d;
+  border-color: #44454e;
+}
+
+.auth-card :is(input, button):focus-visible {
+  outline-color: #92bca9;
+}
+
+.auth-submit,
+.auth-card > button:not(.auth-switch) {
+  color: #131714;
+  background: #92bca9;
+}
+
+.auth-switch,
+.auth-brand {
+  color: #aed5c2;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .taskflow-dashboard *,
+  .taskflow-dashboard *::before,
+  .taskflow-dashboard *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -15,15 +15,24 @@ import {
   Sparkles,
   Video,
 } from "lucide-react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { API_BASE, apiFetch } from "./api";
 import { useLanguage } from "./localization";
 import { analyzeImageWithFlorence, imageCapability } from "./localVision";
+import { issueAtLine, repairInvalidLines, type LineRepairIssue } from "./lineRepair";
+import { requestLineRepair } from "./lineRepairApi";
+import ModelDownloadProgress from "./ModelDownloadProgress";
+import { runTrackedDownload, type ModelDownloadStatus } from "./modelDownloads";
 import "./ContentEditingStudio.css";
 
 type Provider = { id: string; name: string; model: string; is_default: boolean };
 type ContentType = "short" | "story" | "ad" | "tutorial";
 type AspectRatio = "9:16" | "16:9" | "1:1";
 type ImageAttachment = { name: string; dataUrl: string };
+type VoiceoverTone = "documentary" | "warm" | "energetic" | "dramatic";
+type VoiceoverPace = "relaxed" | "balanced" | "brisk";
+type VoiceoverSegment = { text: string; pause_after_ms: number };
 type SocialPlatform = "YouTube" | "TikTok" | "Instagram";
 type VideoReference = {
   id: string;
@@ -129,6 +138,19 @@ const TYPE_ENGLISH: Record<ContentType, string> = {
   tutorial: "Educational tutorial",
 };
 
+const VOICEOVER_TONE_PROMPTS: Record<VoiceoverTone, string> = {
+  documentary: "credible, calm documentary narration with clear emphasis on facts",
+  warm: "warm, personal, conversational narration that feels close to the audience",
+  energetic: "lively, upbeat narration with short, punchy phrases and positive energy",
+  dramatic: "expressive, cinematic narration with restrained emotional emphasis",
+};
+
+const VOICEOVER_PACE_PROMPTS: Record<VoiceoverPace, string> = {
+  relaxed: "measured script cadence, concise phrases, and longer breathing pauses",
+  balanced: "natural conversational script cadence and balanced pauses",
+  brisk: "very concise phrases and short pauses for a brisk overall edit",
+};
+
 const COPY: Record<string, string> = {
   "مونتاج المحتوى": "Content editing",
   "من الفكرة إلى تسلسل مشاهد جاهز للتحرير.": "Turn an idea into a sequence of scenes ready to edit.",
@@ -204,6 +226,29 @@ const COPY: Record<string, string> = {
   "تعذّر إنشاء التعليق الصوتي المحلي.": "Could not generate local voice-over.",
   "لم يُرجع المزوّد نص التعليق الصوتي بالصيغة المطلوبة. أعد إنشاء الخطة.": "The provider did not return voice-over text in the required format. Regenerate the plan.",
   "جارٍ إنشاء التعليق الصوتي محليًا...": "Generating local voice-over...",
+  "أسلوب الإلقاء": "Delivery style",
+  "وقفة بعد هذا الجزء": "Pause after this cue",
+  "وثائقي وواثق": "Documentary and confident",
+  "دافئ وقريب": "Warm and conversational",
+  "حيوي ومتحمس": "Energetic and upbeat",
+  "درامي ومؤثر": "Dramatic and expressive",
+  "إيقاع الإلقاء": "Narration pacing",
+  "هادئ مع وقفات أطول": "Relaxed with longer pauses",
+  "متوازن": "Balanced",
+  "سريع وحيوي": "Brisk and energetic",
+  "سيُضبط النص والوقفات حسب الأسلوب والإيقاع؛ الصوت نفسه صوت Piper المحلي.": "The script and pauses follow the selected style and pace; the voice itself is local Piper TTS.",
+  "تنزيل الصوت المحلي": "Download local voice",
+  "معاينة نص التعليق والوقفات": "Review narration and pauses",
+  "تم إنشاء التعليق الصوتي بنجاح.": "The voice-over was generated successfully.",
+  "الصوت المحلي غير مثبّت بعد. نزّله من هنا ثم أعد المحاولة.": "The local voice is not installed yet. Download it here, then try again.",
+  "جارٍ تنزيل الصوت المحلي...": "Downloading the local voice...",
+  "تعذّر تنزيل الصوت المحلي.": "Could not download the local voice.",
+  "لم أجد محتوى آمنًا لإصلاح التعليق الصوتي.": "No safe plan line was available for voice-over repair.",
+  "يصلح سطر التعليق الصوتي فقط...": "Repairing only the voice-over line...",
+  "تم العثور على توقيت خارج مدة الفيديو؛ يصلح السطر المتأثر فقط...": "A timecode exceeded the video duration; repairing only the affected line...",
+  "نزّل الصوت المحلي وأنشئ التعليق": "Download voice and create narration",
+  "أعد إنشاء التعليق الصوتي": "Retry voice-over",
+  "تعذّر تشغيل ملف الصوت في هذا المتصفح.": "This browser could not play the audio file.",
   "تنزيل التعليق الصوتي": "Download voice-over",
   "تعليق صوتي مستقل": "Standalone voice-over",
   "تُستخدم الصور المرفوعة كمراجع للخطة فقط. لإضافة الفيديوهات نفسها، افتح المحرر وأرفق الوسائط التي تملكها.": "Uploaded images are visual references for the plan. To edit video clips, open the editor and attach media you own.",
@@ -236,6 +281,100 @@ function ratioForPlatform(platform: string): AspectRatio {
   return "9:16";
 }
 
+function extractVoiceoverText(source: string): string {
+  const marked = /(?:\*\*)?VOICEOVER(?:\*\*)?\s*:\s*([\s\S]*?)\s*(?:\*\*)?END VOICEOVER(?:\*\*)?/i.exec(source);
+  if (marked?.[1]?.trim()) return cleanVoiceoverText(marked[1]);
+
+  const section = /(?:^|\n)\s{0,3}(?:#{1,6}\s*)?(?:\*\*)?(?:نص التعليق الصوتي|التعليق الصوتي|voice[- ]?over(?: script)?|narration)(?:\*\*)?\s*:?\s*\n([\s\S]*?)(?=\n\s{0,3}#{1,6}\s|\n\s*(?:#{1,6}\s*)?(?:الترجمة|captions?)\b|$)/i.exec(source);
+  return section?.[1] ? cleanVoiceoverText(section[1]) : "";
+}
+
+function cleanVoiceoverText(source: string): string {
+  return source
+    .replace(/^\s*(?:VOICEOVER\s*:|END VOICEOVER)\s*/i, "")
+    .replace(/\s*(?:END VOICEOVER)\s*$/i, "")
+    .replace(/^\s*(?:[-*]\s*)/gm, "")
+    .replace(/[*_`]/g, "")
+    .trim();
+}
+
+function voiceoverTargetLine(source: string): number | null {
+  const lines = source.split(/\r\n|\n|\r/);
+  const index = lines.findIndex((line) =>
+    /^\s{0,3}(?:#{1,6}\s*)?(?:\*\*)?(?:VOICEOVER|نص التعليق الصوتي|التعليق الصوتي|voice[- ]?over(?: script)?|narration)(?:\*\*)?\s*:/i.test(line),
+  );
+  if (index < 0) return null;
+  if (/(?:VOICEOVER|نص التعليق الصوتي|التعليق الصوتي|narration)\s*:\s*\S/i.test(lines[index])) {
+    return index + 1;
+  }
+  for (let lineIndex = index + 1; lineIndex < lines.length; lineIndex += 1) {
+    if (/^\s{0,3}#{1,6}\s/.test(lines[lineIndex])) break;
+    if (lines[lineIndex].trim()) return lineIndex + 1;
+  }
+  return index + 1;
+}
+
+function displayEditPlan(source: string, language: "ar" | "en"): string {
+  const marked = /(?:\*\*)?VOICEOVER(?:\*\*)?\s*:\s*([\s\S]*?)\s*(?:\*\*)?END VOICEOVER(?:\*\*)?/i;
+  const match = marked.exec(source);
+  if (!match?.[1]?.trim()) return source;
+  const narration = cleanVoiceoverText(match[1]);
+  const planWithoutMarkers = source.replace(marked, "").trim();
+  const heading = language === "ar" ? "### التعليق الصوتي" : "### Voice-over";
+  const pauseLabel = language === "ar" ? "وقفة" : "pause";
+  const formattedNarration = narration.replace(
+    /\[\s*PAUSE\s*:\s*(\d{1,4})\s*(?:ms)?\s*\]/gi,
+    (_, duration: string) => `\n\n> ⏸ ${duration} ms ${pauseLabel}\n\n`,
+  );
+  return `${planWithoutMarkers}\n\n${heading}\n\n${formattedNarration}`.trim();
+}
+
+function buildVoiceoverSegments(text: string, pace: VoiceoverPace): VoiceoverSegment[] {
+  const paceFactor = pace === "relaxed" ? 1.25 : pace === "brisk" ? 0.75 : 1;
+  const pauseMs = (milliseconds: number) => Math.min(3000, Math.round(milliseconds * paceFactor));
+  const explicitPauses = [...text.matchAll(/\[\s*PAUSE\s*:\s*(\d{1,4})\s*(?:ms)?\s*\]/gi)];
+  const segments: VoiceoverSegment[] = [];
+
+  if (explicitPauses.length) {
+    let cursor = 0;
+    for (const match of explicitPauses) {
+      const spokenText = cleanVoiceoverText(text.slice(cursor, match.index)).trim();
+      if (spokenText) {
+        segments.push({
+          text: spokenText,
+          pause_after_ms: pauseMs(Math.min(2500, Number(match[1]))),
+        });
+      }
+      cursor = match.index + match[0].length;
+    }
+    const finalText = cleanVoiceoverText(text.slice(cursor)).trim();
+    if (finalText) segments.push({ text: finalText, pause_after_ms: 0 });
+    return segments;
+  }
+
+  const clauses = text.match(/[^,،;؛.!?؟۔]+[,،;؛.!?؟۔]*|[,،;؛.!?؟۔]+/gu) ?? [text];
+  for (const clause of clauses) {
+    const spokenText = cleanVoiceoverText(clause).trim();
+    if (!spokenText) continue;
+    const ending = clause.trim().slice(-1);
+    const naturalPause = /[.!?؟۔]/.test(ending) ? 500 : /[,،;؛]/.test(ending) ? 260 : 0;
+    segments.push({ text: spokenText, pause_after_ms: pauseMs(naturalPause) });
+  }
+  if (segments.length) segments[segments.length - 1].pause_after_ms = 0;
+  return segments;
+}
+
+function validatePlanTiming(source: string, duration: number): LineRepairIssue[] {
+  return source.split(/\r\n|\n|\r/).flatMap((line, index) => {
+    const times = [...line.matchAll(/\b(\d{1,2}):([0-5]\d)\b/g)]
+      .map((match) => Number(match[1]) * 60 + Number(match[2]));
+    const outOfRange = times.filter((time) => time > duration);
+    return outOfRange.length
+      ? [issueAtLine(`Timeline time exceeds the requested ${duration}-second video length.`, index + 1)]
+      : [];
+  });
+}
+
 export default function ContentEditingStudio({
   onOpenMotion,
   onOpenTfCode,
@@ -253,13 +392,20 @@ export default function ContentEditingStudio({
   const [idea, setIdea] = useState("");
   const [images, setImages] = useState<ImageAttachment[]>([]);
   const [captions, setCaptions] = useState(true);
-  const [voiceover, setVoiceover] = useState(true);
+  const [voiceover, setVoiceover] = useState(false);
   const [music, setMusic] = useState(false);
   const [plan, setPlan] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [voiceoverUrl, setVoiceoverUrl] = useState("");
+  const [voiceoverSegments, setVoiceoverSegments] = useState<VoiceoverSegment[]>([]);
+  const [voiceoverNeedsSetup, setVoiceoverNeedsSetup] = useState(false);
+  const [installingVoice, setInstallingVoice] = useState(false);
+  const [voiceDownloadProgress, setVoiceDownloadProgress] = useState<ModelDownloadStatus | null>(null);
+  const [generatingVoiceover, setGeneratingVoiceover] = useState(false);
+  const [voiceoverTone, setVoiceoverTone] = useState<VoiceoverTone>("documentary");
+  const [voiceoverPace, setVoiceoverPace] = useState<VoiceoverPace>("balanced");
   const [sourcePlatform, setSourcePlatform] = useState<SocialPlatform>("YouTube");
   const [youtubeApiKey, setYoutubeApiKey] = useState(() => {
     try {
@@ -483,36 +629,105 @@ export default function ContentEditingStudio({
     setError("");
   }
 
-  async function generateVoiceover(text: string) {
-    const match = /VOICEOVER:\s*([\s\S]*?)\s*END VOICEOVER/i.exec(text);
-    if (!match?.[1]?.trim()) {
-      setNotice(tr("لم يُرجع المزوّد نص التعليق الصوتي بالصيغة المطلوبة. أعد إنشاء الخطة.", language));
-      return;
+  async function synthesizeVoiceover(segments: VoiceoverSegment[]) {
+    const response = await apiFetch(`${API_BASE}/api/speech/synthesize`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ language, segments }),
+    });
+    if (!response.ok) {
+      const result: unknown = await response.json().catch(() => null);
+      const detail = result && typeof result === "object" && "detail" in result &&
+        typeof result.detail === "string" ? result.detail : tr("تعذّر إنشاء التعليق الصوتي المحلي.", language);
+      if (response.status === 409) {
+        setVoiceoverNeedsSetup(true);
+        throw new Error(tr("الصوت المحلي غير مثبّت بعد. نزّله من هنا ثم أعد المحاولة.", language));
+      }
+      throw new Error(detail);
     }
+    const audio = await response.blob();
+    if (!audio.type.startsWith("audio/") || audio.size === 0) {
+      throw new Error(tr("تعذّر إنشاء التعليق الصوتي المحلي.", language));
+    }
+    setVoiceoverUrl((current) => {
+      if (current) URL.revokeObjectURL(current);
+      return URL.createObjectURL(audio);
+    });
+    setVoiceoverNeedsSetup(false);
+    setNotice(tr("تم إنشاء التعليق الصوتي بنجاح.", language));
+  }
+
+  async function generateVoiceover(source: string) {
+    setGeneratingVoiceover(true);
     setNotice(tr("جارٍ إنشاء التعليق الصوتي محليًا...", language));
     try {
-      const response = await apiFetch(`${API_BASE}/api/speech/synthesize`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ language, text: match[1].trim().slice(0, 5000) }),
-      });
-      if (!response.ok) {
-        const result: unknown = await response.json().catch(() => null);
-        const detail = result && typeof result === "object" && "detail" in result &&
-          typeof result.detail === "string" ? result.detail : tr("تعذّر إنشاء التعليق الصوتي المحلي.", language);
-        throw new Error(response.status === 409
-          ? tr("لا يوجد صوت Piper محلي لهذه اللغة. نزّل الصوت من استوديو مدرّب المحادثة ثم أعد المحاولة.", language)
-          : detail);
+      let candidate = source;
+      let narration = extractVoiceoverText(candidate);
+      if (!narration) {
+        let targetLine = voiceoverTargetLine(candidate);
+        const missingSection = targetLine === null;
+        if (targetLine === null) {
+          const lines = candidate.split(/\r\n|\n|\r/);
+          for (let index = lines.length - 1; index >= 0; index -= 1) {
+            if (lines[index].trim()) {
+              targetLine = index + 1;
+              break;
+            }
+          }
+        }
+        if (targetLine === null) throw new Error(tr("لم أجد محتوى آمنًا لإصلاح التعليق الصوتي.", language));
+        setNotice(tr("يصلح سطر التعليق الصوتي فقط...", language));
+        const repaired = await repairInvalidLines(
+          candidate,
+          [issueAtLine("The requested narration section is empty or missing its required voice-over text.", targetLine)],
+          (repairPrompt) => requestLineRepair(providerId, `${repairPrompt}\n\n${missingSection
+            ? "The plan has no narration marker. Start the replacement with the exact current line text from the affected final line, preserving every character unchanged, then append one space and a new VOICEOVER block. Return exactly one replacement line in this form: exact current line text followed by ` VOICEOVER: spoken words END VOICEOVER`."
+            : "Replace only the affected narration line. The replacement must contain a complete VOICEOVER: spoken words END VOICEOVER block."} Write narration only, matching the selected subject and audience; preserve all other plan content.`),
+          (repairedSource): LineRepairIssue[] => extractVoiceoverText(repairedSource)
+            ? []
+            : [issueAtLine("The voice-over section still has no extractable narration.", targetLine)],
+        );
+        candidate = repaired.source;
+        narration = extractVoiceoverText(candidate);
+        if (!narration) throw new Error(tr("لم يُرجع المزوّد نص التعليق الصوتي بالصيغة المطلوبة.", language));
+        setPlan(candidate);
       }
-      const audio = await response.blob();
-      if (audio.type !== "audio/wav" || audio.size === 0) throw new Error(tr("تعذّر إنشاء التعليق الصوتي المحلي.", language));
-      setVoiceoverUrl((current) => {
-        if (current) URL.revokeObjectURL(current);
-        return URL.createObjectURL(audio);
-      });
-      setNotice(tr("تم إنشاء خطة المونتاج.", language));
+      const segments = buildVoiceoverSegments(narration, voiceoverPace);
+      if (!segments.length) throw new Error(tr("لم يُرجع المزوّد نص التعليق الصوتي بالصيغة المطلوبة.", language));
+      setVoiceoverSegments(segments);
+      await synthesizeVoiceover(segments);
     } catch (reason) {
       setNotice(reason instanceof Error ? reason.message : tr("تعذّر إنشاء التعليق الصوتي المحلي.", language));
+    } finally {
+      setGeneratingVoiceover(false);
+    }
+  }
+
+  async function retryVoiceover() {
+    if (installingVoice || generatingVoiceover || !voiceoverSegments.length) return;
+    setGeneratingVoiceover(true);
+    try {
+      if (voiceoverNeedsSetup) {
+        setInstallingVoice(true);
+        setNotice(tr("جارٍ تنزيل الصوت المحلي...", language));
+        await runTrackedDownload(`piper-${language}`, async () => {
+          const response = await apiFetch(`${API_BASE}/api/speech/voices/${language}/download`, { method: "POST" });
+          const result: unknown = await response.json().catch(() => null);
+          if (!response.ok) {
+            const detail = result && typeof result === "object" && "detail" in result &&
+              typeof result.detail === "string" ? result.detail : tr("تعذّر تنزيل الصوت المحلي.", language);
+            throw new Error(detail);
+          }
+          return result;
+        }, setVoiceDownloadProgress);
+      }
+      setInstallingVoice(false);
+      await synthesizeVoiceover(voiceoverSegments);
+    } catch (reason) {
+      setNotice(reason instanceof Error ? reason.message : tr("تعذّر تنزيل الصوت المحلي.", language));
+    } finally {
+      setInstallingVoice(false);
+      setGeneratingVoiceover(false);
     }
   }
 
@@ -528,6 +743,8 @@ export default function ContentEditingStudio({
     setBusy(true);
     setError("");
     setNotice("");
+    setVoiceoverNeedsSetup(false);
+    setVoiceoverSegments([]);
     setVoiceoverUrl((current) => {
       if (current) URL.revokeObjectURL(current);
       return "";
@@ -557,7 +774,7 @@ export default function ContentEditingStudio({
           provider_id: providerId,
           message,
           images: imagePayload,
-          system_prompt: `You are a footage-first documentary/social-video editor. Never turn this request into motion graphics, CSS animation, or AI-generated footage. Return a practical edit decision list that uses only footage/assets the user provides or has legal permission to use; never propose scraping or downloading social-media videos. Respond in ${language === "ar" ? "Arabic" : "English"} with a hook, cut order and approximate in/out times, transition notes, a timed voice-over script, optional captions, and a closing. Put only the spoken narration between the exact markers VOICEOVER: and END VOICEOVER. Keep the full edit within ${duration} seconds at ${ratio}, and do not claim you rendered a video.`,
+          system_prompt: `You are a footage-first documentary/social-video editor. Never turn this request into motion graphics, CSS animation, or AI-generated footage. Return a practical edit decision list that uses only footage/assets the user provides or has legal permission to use; never propose scraping or downloading social-media videos. Write the plan in ${language === "ar" ? "Arabic" : "English"} with a hook, cut order and approximate in/out times, transition notes, optional captions, and a closing. ${voiceover ? `Write natural, speakable narration matched to this idea and audience. Delivery style: ${VOICEOVER_TONE_PROMPTS[voiceoverTone]}. Pacing: ${VOICEOVER_PACE_PROMPTS[voiceoverPace]}. Keep sentences concise and leave breathing room. Put the spoken text on a single VOICEOVER line using exactly: VOICEOVER: first spoken sentence [PAUSE:650] next sentence END VOICEOVER. Add [PAUSE:milliseconds] only at meaningful scene changes, emotional beats, or after a key statement; use values from 250 to 2500 ms. Match every narration beat to the cut order and keep narration plus pauses within ${duration} seconds. Do not include timestamps or directions inside spoken text.` : "Do not include a voice-over block."} Keep every timeline timecode within ${duration} seconds, and do not claim you rendered a video.`,
           temperature: 0.6,
           max_tokens: 3000,
         }),
@@ -578,7 +795,7 @@ export default function ContentEditingStudio({
           body: JSON.stringify({
             provider_id: providerId,
             message: fallbackMessage,
-            system_prompt: `You are a footage-first social-video editor. Return an edit decision list using only user-provided or legally authorized assets, not motion graphics, animation, or scraped videos. Include cut order, timings, transition notes, captions and voice-over. Put the spoken words between exact VOICEOVER: and END VOICEOVER markers. Respond in ${language === "ar" ? "Arabic" : "English"}.`,
+            system_prompt: `You are a footage-first social-video editor. Return an edit decision list using only user-provided or legally authorized assets, not motion graphics, animation, or scraped videos. Include cut order, timings, transition notes, captions and voice-over. ${voiceover ? `Write short, natural, speakable narration suited to the idea and audience. Delivery style: ${VOICEOVER_TONE_PROMPTS[voiceoverTone]}. Pacing: ${VOICEOVER_PACE_PROMPTS[voiceoverPace]}. Put narration on one VOICEOVER line, with [PAUSE:milliseconds] markers between meaningful beats, for example: VOICEOVER: first thought [PAUSE:650] next thought END VOICEOVER. Use pause values of 250 to 2500 ms, match narration to the edit, and fit voice plus pauses inside ${duration} seconds.` : "Do not include a voice-over block."} Keep every timeline timecode within ${duration} seconds. Write the plan itself in ${language === "ar" ? "Arabic" : "English"}.`,
             temperature: 0.6,
             max_tokens: 3000,
           }),
@@ -593,8 +810,21 @@ export default function ContentEditingStudio({
       if (!result || typeof result !== "object" || !("reply" in result) || typeof result.reply !== "string" || !result.reply.trim()) {
         throw new Error(tr("لم يصل رد نصي من المزوّد.", language));
       }
-      setPlan(result.reply);
-      if (voiceover) void generateVoiceover(result.reply);
+      let generatedPlan = result.reply;
+      setPlan(generatedPlan);
+      const timingIssues = validatePlanTiming(generatedPlan, duration);
+      if (timingIssues.length) {
+        setNotice(tr("تم العثور على توقيت خارج مدة الفيديو؛ يصلح السطر المتأثر فقط...", language));
+        const repaired = await repairInvalidLines(
+          generatedPlan,
+          timingIssues,
+          (repairPrompt) => requestLineRepair(providerId, repairPrompt),
+          (candidate) => validatePlanTiming(candidate, duration),
+        );
+        generatedPlan = repaired.source;
+      }
+      setPlan(generatedPlan);
+      if (voiceover) void generateVoiceover(generatedPlan);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "تعذّر إعداد خطة المحتوى.");
     } finally {
@@ -806,6 +1036,30 @@ export default function ContentEditingStudio({
             <label><Mic2 size={17} /><span>{tr("تعليق صوتي", language)}</span><input type="checkbox" checked={voiceover} onChange={(event) => setVoiceover(event.target.checked)} /></label>
             <label><AudioLines size={17} /><span>{tr("إيقاع موسيقي", language)}</span><input type="checkbox" checked={music} onChange={(event) => setMusic(event.target.checked)} /></label>
           </fieldset>
+          {voiceover && <div className="content-editing-narration-options">
+            <label>
+              <span>{tr("أسلوب الإلقاء", language)}</span>
+              <select value={voiceoverTone} onChange={(event) => setVoiceoverTone(event.target.value as VoiceoverTone)}>
+                <option value="documentary">{tr("وثائقي وواثق", language)}</option>
+                <option value="warm">{tr("دافئ وقريب", language)}</option>
+                <option value="energetic">{tr("حيوي ومتحمس", language)}</option>
+                <option value="dramatic">{tr("درامي ومؤثر", language)}</option>
+              </select>
+            </label>
+            <label>
+              <span>{tr("إيقاع الإلقاء", language)}</span>
+              <select value={voiceoverPace} onChange={(event) => setVoiceoverPace(event.target.value as VoiceoverPace)}>
+                <option value="relaxed">{tr("هادئ مع وقفات أطول", language)}</option>
+                <option value="balanced">{tr("متوازن", language)}</option>
+                <option value="brisk">{tr("سريع وحيوي", language)}</option>
+              </select>
+            </label>
+            <small>{tr("سيُضبط النص والوقفات حسب الأسلوب والإيقاع؛ الصوت نفسه صوت Piper المحلي.", language)}</small>
+          </div>}
+          {installingVoice && <ModelDownloadProgress
+            progress={voiceDownloadProgress}
+            label={tr("تنزيل الصوت المحلي", language)}
+          />}
 
           <label className="content-editing-provider">
             <span>{tr("المزوّد", language)}</span>
@@ -831,12 +1085,52 @@ export default function ContentEditingStudio({
               {voiceover && <div className="content-editing-track content-track-voice"><Mic2 size={15} /><span>{tr("مسار التعليق الصوتي", language)}</span><i /></div>}
               <div className="content-editing-timeline">{[0, 1, 2, 3].map((item) => <span key={item}>{Math.round(duration * item / 3)}s</span>)}</div>
             </div>
-            <div className="content-editing-script"><p>{plan}</p></div>
+            <div className="content-editing-script">
+              <ReactMarkdown remarkPlugins={[remarkGfm]}>{displayEditPlan(plan, language)}</ReactMarkdown>
+            </div>
+            {voiceoverSegments.length > 0 && <section className="content-editing-narration-preview" aria-label={tr("معاينة نص التعليق والوقفات", language)}>
+              <strong>{tr("معاينة نص التعليق والوقفات", language)}</strong>
+              {voiceoverSegments.map((segment, index) => (
+                <div className="content-editing-narration-cue" key={`${index}-${segment.text.slice(0, 20)}`}>
+                  <p>{segment.text}</p>
+                  {index < voiceoverSegments.length - 1 && <label>
+                    <span>{tr("وقفة بعد هذا الجزء", language)} · {segment.pause_after_ms} ms</span>
+                    <input type="range" min="0" max="2500" step="50" value={segment.pause_after_ms}
+                      aria-label={`${tr("وقفة بعد هذا الجزء", language)} ${index + 1}`}
+                      onChange={(event) => {
+                        const pauseAfter = Number(event.target.value);
+                        setVoiceoverUrl((current) => {
+                          if (current) URL.revokeObjectURL(current);
+                          return "";
+                        });
+                        setVoiceoverSegments((current) => current.map((item, cueIndex) =>
+                          cueIndex === index ? { ...item, pause_after_ms: pauseAfter } : item));
+                      }} />
+                  </label>}
+                </div>
+              ))}
+            </section>}
             <div className="content-editing-openfilm-note"><Play size={15} />{tr("تُستخدم الصور المرفوعة كمراجع للخطة فقط. لإضافة الفيديوهات نفسها، افتح المحرر وأرفق الوسائط التي تملكها.", language)}</div>
             {onOpenMotion && <button className="content-editing-open-motion content-editing-open-motion-result" type="button"
               onClick={() => onOpenMotion(`${idea.trim()}\n\nخطة المونتاج الحالية:\n${plan}`.trim())}>
               <ExternalLink size={16} aria-hidden="true" />{tr("افتح الخطة في OpenFilm", language)}
             </button>}
+            {voiceoverSegments.length > 0 && !voiceoverUrl && <button className="content-editing-audio-download" type="button"
+              onClick={() => void retryVoiceover()} disabled={installingVoice || generatingVoiceover}>
+              {installingVoice || generatingVoiceover
+                ? <LoaderCircle className="content-editing-spin" size={16} />
+                : voiceoverNeedsSetup ? <Download size={16} /> : <Mic2 size={16} />}
+              {installingVoice
+                ? tr("جارٍ تنزيل الصوت المحلي...", language)
+                : generatingVoiceover
+                  ? tr("جارٍ إنشاء التعليق الصوتي محليًا...", language)
+                  : voiceoverNeedsSetup
+                    ? tr("نزّل الصوت المحلي وأنشئ التعليق", language)
+                    : tr("أعد إنشاء التعليق الصوتي", language)}
+            </button>}
+            {voiceoverUrl && <audio className="content-editing-audio-player" controls src={voiceoverUrl}>
+              {tr("تعذّر تشغيل ملف الصوت في هذا المتصفح.", language)}
+            </audio>}
             {voiceoverUrl && <a className="content-editing-audio-download" href={voiceoverUrl} download="taskflow-voiceover.wav">
               <Download size={16} />{tr("تنزيل التعليق الصوتي", language)}
             </a>}

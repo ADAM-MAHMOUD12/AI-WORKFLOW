@@ -7,6 +7,7 @@ import {
   Building2,
   Clapperboard,
   Code2,
+  Cpu,
   Film,
   Download,
   Eye,
@@ -17,6 +18,7 @@ import {
   LoaderCircle,
   MessageCircle,
   Mic,
+  PlugZap,
   Plus,
   Rotate3D,
   Settings2,
@@ -50,6 +52,8 @@ import SVGLogoStudio from "./SVGLogoStudio";
 import ArchitecturalPlanStudio from "./ArchitecturalPlanStudio";
 import MotionGraphicsStudio from "./MotionGraphicsStudio";
 import ProgrammingStudio from "./ProgrammingStudio";
+import MicrocontrollerStudio from "./MicrocontrollerStudio";
+import MCPConnections from "./MCPConnections";
 import ContentEditingStudio from "./ContentEditingStudio";
 import DocumentAttachments, { documentsAsContext, type TextDocument } from "./DocumentAttachments";
 import AuthGate from "./AuthGate";
@@ -123,6 +127,8 @@ const navItems: DashboardNavItem[] = [
   { label: "Motion Graphics", icon: Clapperboard },
   { label: "Content Editing", icon: Film },
   { label: "Programming", icon: Code2 },
+  { label: "Microcontrollers", icon: Cpu },
+  { label: "MCP Connections", icon: PlugZap },
   { label: "Skills", icon: Sparkles },
   { label: "AI Planner", icon: Table2 },
   { label: "Markdown", icon: FileText },
@@ -1075,6 +1081,19 @@ function WorkspaceApp() {
       />;
     }
 
+    if (page === "Microcontrollers") {
+      return <MicrocontrollerStudio
+        onOpenAgent={() => {
+          sessionStorage.setItem("taskflow-ai-chat-next-mode-v1", "code");
+          setPage("AI Chat");
+        }}
+      />;
+    }
+
+    if (page === "MCP Connections") {
+      return <MCPConnections onOpenChat={() => setPage("AI Chat")} />;
+    }
+
     if (page === "Content Editing") {
       return <ContentEditingStudio
         onOpenMotion={(prompt) => {
@@ -1099,6 +1118,7 @@ function WorkspaceApp() {
 
      if (page === "AI Chat") {
       return <AIChat
+        initialPrompt={sessionStorage.getItem("taskflow-ai-chat-initial-prompt-v1") ?? ""}
         onApplyFlowchart={applyAIFlowchart}
         onApplyMarkdown={(value) => { setMarkdown(value); setPage("Markdown"); }}
         onExecuteActions={executeAIAppActions}

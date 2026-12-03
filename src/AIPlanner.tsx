@@ -6,6 +6,8 @@ import { usePersistentAppData } from "./appData";
 import { API_BASE, apiFetch, deliverArtifactToTelegram, sanitizeArtifactFilename } from "./api";
 import "./AIPlanner.css";
 import { useLanguage, translate } from "./localization";
+import { issueAtLine, lineFromDiagnostic, repairInvalidLines } from "./lineRepair";
+import { requestLineRepair } from "./lineRepairApi";
 import { parseW2MTable } from "./w2mFormats";
 
 const STORAGE_KEY = "taskflow-planner-table-v1";
@@ -290,7 +292,31 @@ END ROW
       if (!response.ok) throw new Error(result.detail ?? `فشل الطلب (${response.status}).`);
       const raw = result.reply ?? "";
       setAiRawReply(raw);
-      const generated = parseW2MTable(raw);
+      let generated: PlannerTable;
+      try {
+        generated = parseW2MTable(raw);
+      } catch (reason) {
+        const detail = reason instanceof Error ? reason.message : "تعذر تحليل الجدول.";
+        const line = lineFromDiagnostic(detail);
+        if (line === null) throw reason;
+        const repaired = await repairInvalidLines(
+          raw,
+          [issueAtLine(detail, line)],
+          (repairPrompt) => requestLineRepair(providerId, repairPrompt),
+          (candidate) => {
+            try {
+              parseW2MTable(candidate);
+              return [];
+            } catch (caught) {
+              const nextDetail = caught instanceof Error ? caught.message : "تعذر تحليل الجدول.";
+              const nextLine = lineFromDiagnostic(nextDetail);
+              return nextLine === null ? [{ message: nextDetail, lines: [] }] : [issueAtLine(nextDetail, nextLine)];
+            }
+          },
+        );
+        setAiRawReply(repaired.source);
+        generated = parseW2MTable(repaired.source);
+      }
       const columns = generated.columns.slice(0, 10).map((column) => String(column).slice(0, 80));
       const rows = generated.rows.slice(0, 50).map((row) => columns.map((_, index) => String(row[index] ?? "").slice(0, 500)));
       const workbook = createWorkbook({ title: generated.title.slice(0, 100), columns, rows });

@@ -6,6 +6,7 @@ import "./SVGLogoStudio.css";
 import ModelDownloadProgress from "./ModelDownloadProgress";
 import { runTrackedDownload, type ModelDownloadStatus } from "./modelDownloads";
 import { useLanguage, translate } from "./localization";
+import { issueAtLine, lineFromDiagnostic, repairInvalidLines, type LineRepairIssue } from "./lineRepair";
 import { parseW2MDesign } from "./w2mFormats";
 
 const CANVAS_WIDTH = 1200;
@@ -400,6 +401,41 @@ function parseW2MDesignProgram(reply: string): { title: string; actions: EditorA
     throw new Error("تعذر تحويل أمر W2M إلى إجراء SVG-Edit.");
   });
   return { title: parsed.title, actions };
+}
+
+function designIssueLines(
+  source: string,
+  issues: readonly string[],
+  actions: readonly EditorAction[],
+  failedLines: ReadonlySet<number>,
+): LineRepairIssue[] {
+  return issues.map((message): LineRepairIssue => {
+    if (/تعذر على المحرر تنفيذ \d+ أمرًا/.test(message)) {
+      return { message, lines: [...failedLines] };
+    }
+    const relevantActions = actions.filter((action) =>
+      Boolean(action.id && message.includes(action.id)) ||
+      Boolean(action.target && message.includes(action.target)) ||
+      Boolean(action.text && message.includes(action.text)),
+    );
+    const affected = relevantActions.flatMap((action) => {
+      const line = designActionLine(source, action);
+      return line === null ? [] : [line];
+    });
+    return { message, lines: [...new Set(affected)] };
+  });
+}
+
+function designActionLine(source: string, action: EditorAction): number | null {
+  const identifier = action.id ?? action.target ?? action.assetId;
+  if (!identifier) return null;
+  const escaped = identifier.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const operation = action.type === "add" ? `ADD\\s+\\S+\\s+${escaped}`
+    : action.type === "add-image" ? `IMAGE\\s+${escaped}`
+      : `${action.type.toUpperCase()}\\s+${escaped}`;
+  const index = source.split(/\r\n|\n|\r/)
+    .findIndex((line) => new RegExp(`^\\s*${operation}(?:\\s|$)`, "i").test(line));
+  return index < 0 ? null : index + 1;
 }
 
 function readAvailableTools(frameDocument: Document | null | undefined): SVGTool[] {
@@ -1248,26 +1284,95 @@ export default function SVGLogoStudio({ initialSvg, initialTitle, onChange, onTi
       let correctionFeedback = "";
       let verifiedAnalysis: LocalVisionAnalysis | null = null;
       let title = "";
+      let failedActionSourceLines = new Set<number>();
       for (let attempt = 0; attempt < 3; attempt += 1) {
         if (attempt > 0) {
           await editor.loadFromString(initialSvg, { noAlert: true });
-          setActivity([{ id: ++activityId, text: "فشل التحقق البصري، يعيد W2M المحاولة", state: "rejected" }]);
+          setActivity([{ id: ++activityId, text: "يستبدل أسطر الأوامر التي فشلت في التحقق فقط", state: "rejected" }]);
         }
         const inventory = describeArtwork(canvas);
-        const request = `${requestPrompt}${documentsAsContext(documents)}\n\nLive SVG-Edit tools:\n${JSON.stringify(toolsForAI)}\n\nCurrent editable layers (use exact IDs):\n${JSON.stringify(inventory)}\n\n${imageDecision}\nLibrary candidates analyzed locally by Florence-2; choose only an exact listed ID when relevant:\n${JSON.stringify(libraryCandidates)}\n\nLocal visual analysis of the user's reference image:\n${JSON.stringify(referenceAnalysis)}\n\n${correctionFeedback ? `Local post-render verification feedback. Correct these issues and return the entire updated program:\n${correctionFeedback}` : "Create the requested design from scratch or edit the current layers."}`;
+        const request = `${requestPrompt}${documentsAsContext(documents)}\n\nLive SVG-Edit tools:\n${JSON.stringify(toolsForAI)}\n\nCurrent editable layers (use exact IDs):\n${JSON.stringify(inventory)}\n\n${imageDecision}\nLibrary candidates analyzed locally by Florence-2; choose only an exact listed ID when relevant:\n${JSON.stringify(libraryCandidates)}\n\nLocal visual analysis of the user's reference image:\n${JSON.stringify(referenceAnalysis)}\n\nCreate the requested design from scratch or edit the current layers.`;
         setProgress({
           stage: 0,
-          name: attempt ? "يعيد W2M التخطيط بصريًا" : "يجهّز W2M التصميم عبر المزوّد",
+          name: attempt ? "يصلح أسطر W2M المتأثرة فقط" : "يجهّز W2M التصميم عبر المزوّد",
         });
-        reply = await requestW2MProgram(providerId, request, baseSystemPrompt, controller.signal, setAiRawReply, (usage) => {
-          setActualUsage({
-            prompt_tokens: Number(usage.prompt_tokens ?? 0),
-            completion_tokens: Number(usage.completion_tokens ?? 0),
-            total_tokens: Number(usage.total_tokens ?? 0),
-            credits: Number(usage.credits ?? 0),
-          });
+        const updateUsage = (usage: UsageSnapshot) => setActualUsage({
+          prompt_tokens: Number(usage.prompt_tokens ?? 0),
+          completion_tokens: Number(usage.completion_tokens ?? 0),
+          total_tokens: Number(usage.total_tokens ?? 0),
+          credits: Number(usage.credits ?? 0),
         });
-        const parsed = parseW2MDesignProgram(reply);
+        if (correctionFeedback && reply) {
+          const previousActions = parseW2MDesignProgram(reply).actions;
+          const visualIssues = JSON.parse(correctionFeedback) as { detectedIssues?: unknown };
+          const issueMessages = Array.isArray(visualIssues.detectedIssues)
+            ? visualIssues.detectedIssues.filter((item): item is string => typeof item === "string")
+            : [];
+          const repairs = await repairInvalidLines(
+            reply,
+            designIssueLines(reply, issueMessages, previousActions, failedActionSourceLines),
+            (repairPrompt) => requestW2MProgram(
+              providerId,
+              repairPrompt,
+              "Return only the JSON replacements object requested in the user message. Never return the W2M source.",
+              controller.signal,
+              setAiRawReply,
+              updateUsage,
+            ),
+            (candidate) => {
+              try {
+                parseW2MDesignProgram(candidate);
+                return [];
+              } catch (reason) {
+                const detail = reason instanceof Error ? reason.message : "تعذر تحليل برنامج التصميم.";
+                const line = lineFromDiagnostic(detail);
+                return line === null ? [{ message: detail, lines: [] }] : [issueAtLine(detail, line)];
+              }
+            },
+          );
+          reply = repairs.source;
+          setAiRawReply(reply);
+        } else {
+          reply = await requestW2MProgram(providerId, request, baseSystemPrompt, controller.signal, setAiRawReply, updateUsage);
+        }
+        let parsed: ReturnType<typeof parseW2MDesignProgram>;
+        try {
+          parsed = parseW2MDesignProgram(reply);
+        } catch (reason) {
+          const detail = reason instanceof Error ? reason.message : "تعذر تحليل برنامج التصميم.";
+          const line = lineFromDiagnostic(detail);
+          if (line === null) throw reason;
+          const repaired = await repairInvalidLines(
+            reply,
+            [issueAtLine(detail, line)],
+            (repairPrompt) => requestW2MProgram(
+              providerId,
+              repairPrompt,
+              "Return only the JSON replacements object requested in the user message. Never return the W2M source.",
+              controller.signal,
+              setAiRawReply,
+              (usage) => setActualUsage({
+                prompt_tokens: Number(usage.prompt_tokens ?? 0),
+                completion_tokens: Number(usage.completion_tokens ?? 0),
+                total_tokens: Number(usage.total_tokens ?? 0),
+                credits: Number(usage.credits ?? 0),
+              }),
+            ),
+            (candidate) => {
+              try {
+                parseW2MDesignProgram(candidate);
+                return [];
+              } catch (caught) {
+                const nextDetail = caught instanceof Error ? caught.message : "تعذر تحليل برنامج التصميم.";
+                const nextLine = lineFromDiagnostic(nextDetail);
+                return nextLine === null ? [{ message: nextDetail, lines: [] }] : [issueAtLine(nextDetail, nextLine)];
+              }
+            },
+          );
+          reply = repaired.source;
+          setAiRawReply(reply);
+          parsed = parseW2MDesignProgram(reply);
+        }
         const resolvedActions = await Promise.all(parsed.actions.map(async (action): Promise<EditorAction> => {
           if (action.type !== "add-image") return action;
           const libraryAsset = availableLibraryAssets.find((asset) => asset.id === action.assetId);
@@ -1277,6 +1382,7 @@ export default function SVGLogoStudio({ initialSvg, initialTitle, onChange, onTi
         let attemptExecuted = 0;
         let attemptFailed = 0;
         let addedElements = 0;
+        const failedLines = new Set<number>();
         for (const action of resolvedActions) {
           setProgress({ stage: attemptExecuted + attemptFailed + 1, name: action.type });
           try {
@@ -1290,6 +1396,8 @@ export default function SVGLogoStudio({ initialSvg, initialTitle, onChange, onTi
             await new Promise((resolve) => window.setTimeout(resolve, 90));
           } catch (reason) {
             attemptFailed += 1;
+            const failedLine = designActionLine(reply, action);
+            if (failedLine !== null) failedLines.add(failedLine);
             setActivity((current) => [...current.slice(-11), { id: ++activityId, text: reason instanceof Error ? reason.message : "رفض المحرر هذا الإجراء.", state: "rejected" }]);
           }
         }
@@ -1300,6 +1408,7 @@ export default function SVGLogoStudio({ initialSvg, initialTitle, onChange, onTi
         if (attemptFailed) issues.push(`تعذر على المحرر تنفيذ ${attemptFailed} أمرًا.`);
         executedActions = attemptExecuted;
         failedActions = attemptFailed;
+        failedActionSourceLines = failedLines;
         title = parsed.title;
         if (!issues.length) break;
         correctionFeedback = JSON.stringify({
@@ -1307,7 +1416,7 @@ export default function SVGLogoStudio({ initialSvg, initialTitle, onChange, onTi
           renderedImageCaption: verifiedAnalysis.caption,
           detectedObjects: verifiedAnalysis.objects,
           detectedTextRegions: verifiedAnalysis.text_regions,
-          instruction: "Revise positions, sizes, and layer ordering. Keep all objects within the artboard and prevent text-on-text overlap.",
+          instruction: "Replace only the identified action lines. Keep every unrelated action unchanged.",
         });
         if (attempt === 2) {
           await editor.loadFromString(initialSvg, { noAlert: true });

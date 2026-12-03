@@ -17,10 +17,12 @@ function fail(section: string, line: number, message: string): never {
   throw new Error(`W2M/2 ${section} (سطر ${line}): ${message}`);
 }
 
-function sourceLines(source: string, section: string): string[] {
+function sourceLines(source: string, section: string, versions: readonly string[] = ["W2M/2"]): string[] {
   let cleaned = source.replace(/^\uFEFF/, "").trim()
     .replace(/\r?\n```[ \t]*$/, "");
-  const header = new RegExp(`(?:^|\\r?\\n)(W2M/2 ${section})[ \\t]*(?=\\r?\\n|$)`, "i").exec(cleaned);
+  const headers = versions.map((version) => `${version} ${section}`);
+  const headerPattern = headers.map((value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+  const header = new RegExp(`(?:^|\\r?\\n)(${headerPattern})[ \\t]*(?=\\r?\\n|$)`, "i").exec(cleaned);
   if (header?.index !== undefined) {
     const headerOffset = header[0].lastIndexOf(header[1]);
     cleaned = cleaned.slice(header.index + headerOffset);
@@ -28,8 +30,8 @@ function sourceLines(source: string, section: string): string[] {
     cleaned = cleaned.replace(/^```[^\r\n]*\r?\n/, "");
   }
   const lines = cleaned.split(/\r?\n/);
-  if (lines[0]?.trim() !== `W2M/2 ${section}`) {
-    fail(section, 1, `يجب أن يبدأ الملف بـ W2M/2 ${section}.`);
+  if (!headers.some((value) => lines[0]?.trim().toUpperCase() === value)) {
+    fail(section, 1, `يجب أن يبدأ الملف بـ ${headers.join(" أو ")}.`);
   }
   if (lines.length > 20_000 || cleaned.length > 900_000) fail(section, 1, "تجاوز الملف الحد الأقصى.");
   return lines;
@@ -163,7 +165,7 @@ export function parseW2MTable(source: string): W2MTable {
 
 export function parseW2MPlan(source: string): W2MPlan {
   const section = "PLAN";
-  const lines = sourceLines(source, section);
+  const lines = sourceLines(source, section, ["W2M/2", "W2M/3"]);
   endOfProgram(lines, section);
   const plan: W2MPlan = { title: "", units: "m", walls: [], rooms: [], doors: [], windows: [] };
   for (let index = 1; index < lines.length - 2; index += 1) {
@@ -207,7 +209,7 @@ export function parseW2MPlan(source: string): W2MPlan {
 
 export function formatW2MPlan(plan: W2MPlan): string {
   const records = [
-    "W2M/2 PLAN",
+    "W2M/3 PLAN",
     `TITLE ${JSON.stringify(plan.title)}`,
     `UNITS ${plan.units}`,
     ...plan.walls.map((wall) =>

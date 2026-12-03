@@ -4,6 +4,8 @@ import { buildCirculationDoors, deriveWallsFromRooms, placeOpeningsOnWalls, room
 import { API_BASE, apiFetch, deliverArtifactToTelegram, sanitizeArtifactFilename, serviceUrl } from "./api";
 import { analyzeImageWithFlorence, imageCapability } from "./localVision";
 import "./ArchitecturalPlanStudio.css";
+import { issueAtLine, lineFromDiagnostic, repairInvalidLines, type LineRepairIssue } from "./lineRepair";
+import { requestLineRepair } from "./lineRepairApi";
 import { useLanguage, translate } from "./localization";
 import { formatW2MPlan, parseW2MPlan } from "./w2mFormats";
 
@@ -45,32 +47,6 @@ const DEFAULT_PLAN: Plan = {
 function safeNumber(value: unknown, fallback = 0) {
   const number = Number(value);
   return Number.isFinite(number) ? number : fallback;
-}
-
-function roomLayoutRepairContext(plan: Plan): string {
-  const rooms = plan.rooms ?? [];
-  const walls = plan.walls;
-  const xs = walls.flatMap((wall) => [wall.x1, wall.x2]);
-  const ys = walls.flatMap((wall) => [wall.y1, wall.y2]);
-  const width = Math.max(...xs) - Math.min(...xs);
-  const height = Math.max(...ys) - Math.min(...ys);
-  const siteArea = width * height;
-  const roomArea = rooms.reduce((total, room) => total + room.width * room.height, 0);
-  const overlaps = rooms.flatMap((room, index) => rooms.slice(index + 1).flatMap((other) => {
-    const overlapWidth = Math.max(0, Math.min(room.x + room.width, other.x + other.width) - Math.max(room.x, other.x));
-    const overlapHeight = Math.max(0, Math.min(room.y + room.height, other.y + other.height) - Math.max(room.y, other.y));
-    return overlapWidth * overlapHeight > 0.01
-      ? [`${room.name} / ${other.name}: ${(overlapWidth * overlapHeight).toFixed(2)} m²`]
-      : [];
-  }));
-  return [
-    `Building boundary from wall extents: ${width.toFixed(2)} m × ${height.toFixed(2)} m (${siteArea.toFixed(2)} m²).`,
-    `Current summed room area: ${roomArea.toFixed(2)} m².`,
-    roomArea > siteArea && siteArea > 0
-      ? `Room areas exceed the building area. Scale all room areas proportionally by ${Math.sqrt(siteArea / roomArea).toFixed(3)} before placing them.`
-      : "",
-    overlaps.length > 0 ? `Overlapping room pairs: ${overlaps.join("; ")}.` : "",
-  ].filter(Boolean).join(" ");
 }
 
 function isPlanOpening(value: unknown): value is Door | Window {
@@ -156,6 +132,7 @@ export default function ArchitecturalPlanStudio({
   const visiblePrompt = promptEdited ? prompt : translate(DEFAULT_PLAN_PROMPT, language);
   const [plan, setPlan] = useState<Plan>(DEFAULT_PLAN);
   const [view, setView] = useState<"plan" | "model">(engine2dEnabled ? "plan" : "model");
+  const activeView = !engine2dEnabled ? "model" : !engine3dEnabled ? "plan" : view;
   const [generating, setGenerating] = useState(false);
   const [progress, setProgress] = useState("");
   const [error, setError] = useState("");
@@ -171,17 +148,21 @@ export default function ArchitecturalPlanStudio({
   const [editorSyncPlan, setEditorSyncPlan] = useState<Plan | null>(null);
   const [editorConnected, setEditorConnected] = useState(false);
   const editorRef = useRef<HTMLIFrameElement>(null);
+  const rawReplyPanel = useRef<HTMLPreElement>(null);
+  const responsePinnedToBottom = useRef(true);
   const externalEditorRef = useRef<WindowProxy | null>(null);
   const editorReady = useRef(false);
   const editorPlanLoaded = useRef(false);
   const latestPlan = useRef(plan);
 
-  useEffect(() => {
-    if (!engine2dEnabled) setView("model");
-    else if (!engine3dEnabled) setView("plan");
-  }, [engine2dEnabled, engine3dEnabled]);
-
   useEffect(() => { latestPlan.current = plan; }, [plan]);
+
+  useEffect(() => {
+    const panel = rawReplyPanel.current;
+    if (replyTab === "program" && panel && responsePinnedToBottom.current) {
+      panel.scrollTop = panel.scrollHeight;
+    }
+  }, [rawReply, replyTab]);
 
   useEffect(() => {
     const editorOrigin = serviceUrl(5174);
@@ -388,7 +369,8 @@ export default function ArchitecturalPlanStudio({
   async function generate() {
     if (!providerId || generating) return;
     setGenerating(true); setError(""); setRawReply(""); setProgress("يرسل طلبًا للنموذج");
-    setReplyTab("result");
+    setReplyTab("program");
+    responsePinnedToBottom.current = true;
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), GENERATION_TIMEOUT_MS);
     try {
@@ -400,8 +382,8 @@ export default function ArchitecturalPlanStudio({
           return analyzeImageWithFlorence(sourceImage, controller.signal);
         })()
         : "";
-      const systemPrompt = `You are a strict architectural CAD generator and image-to-plan extractor. Output one complete W2M/2 PLAN program only, with no prose or Markdown:
-W2M/2 PLAN
+      const systemPrompt = `You are a strict architectural CAD generator and image-to-plan extractor. Output one complete W2M/3 PLAN program only, with no prose or Markdown:
+W2M/3 PLAN
 TITLE "Plan name"
 UNITS m
 WALL x1 y1 x2 y2 height thickness
@@ -429,7 +411,7 @@ Write one record per line, numeric values only, no commas or units suffixes. Ana
               provider_id: providerId,
               message: isFirst
                 ? message
-                : `Continue the W2M/2 PLAN program from the exact final character of the preceding assistant message. Do not repeat any record or header. Output only complete new lines that continue the program, and finish with END PLAN then END W2M. Recent source tail:\n${reply.slice(-8000)}`,
+                : `Continue the W2M/3 PLAN program from the exact final character of the preceding assistant message. Do not repeat any record or header. Output only complete new lines that continue the program, and finish with END PLAN then END W2M. Recent source tail:\n${reply.slice(-8000)}`,
               images: isFirst && sourceImage && !localImageCaption ? [sourceImage] : [],
               system_prompt: systemPrompt,
               history,
@@ -443,7 +425,7 @@ Write one record per line, numeric values only, no commas or units suffixes. Ana
           let segment = "";
           finishReason = "";
           while (true) {
-            const chunk = await reader.read(); buffer += decoder.decode(chunk.value, { stream: !chunk.done });
+            const chunk = await reader.read(); buffer += decoder.decode(chunk.value, { stream: !chunk.done }).replace(/\r\n/g, "\n");
             if (chunk.done) buffer += "\n\n";
             const parts = buffer.split("\n\n"); buffer = parts.pop() ?? "";
             for (const part of parts) {
@@ -460,7 +442,7 @@ Write one record per line, numeric values only, no commas or units suffixes. Ana
             }
             if (chunk.done) break;
           }
-          history.push({ role: "user", content: isFirst ? message : "Continue the W2M/2 PLAN source exactly from the preceding response without repeating its final record." });
+          history.push({ role: "user", content: isFirst ? message : "Continue the W2M/3 PLAN source exactly from the preceding response without repeating its final record." });
           history.push({ role: "assistant", content: segment });
           continuation += 1;
         }
@@ -468,67 +450,121 @@ Write one record per line, numeric values only, no commas or units suffixes. Ana
       };
 
       let reply = await requestPlan(initialRequest);
-      let parsed: Plan = parseW2MPlan(reply);
-      let issues = parsed.rooms?.length ? roomLayoutIssues(parsed.rooms) : ["يجب تسمية الغرف والممرات حتى يمكن التحقق من توزيع المساحة."]
-      for (let repairAttempt = 1; issues.length > 0 && repairAttempt <= 2; repairAttempt += 1) {
-        setProgress(`يصحح توزيع الغرف تلقائيًا (المحاولة ${repairAttempt} من 2)...`);
-        const repairRequest = [
-          "Repair this architectural plan from scratch; do not reuse invalid room positions. Preserve each requested room name and keep the same number of rooms. Use the building dimensions and area given below. If the proposed room areas exceed the building area, scale the room widths/heights proportionally until their total area fits. Then place each room exactly once in a rectangular grid: tile the entire footprint row by row, with each row spanning the full width and the row heights summing exactly to the building height. In each row, room widths must sum exactly to the building width. Make all shared coordinates identical. No gaps, overlaps, nested rooms, duplicate rooms, or duplicate areas. Regenerate wall segments on the exact room boundaries and keep every opening on a wall.",
-          roomLayoutRepairContext(parsed),
-          `Validation errors: ${issues.join(" ")}`,
-          `Plan to repair: ${JSON.stringify(parsed)}`,
-          "Before returning, calculate every rectangle intersection and total area. Return the entire corrected W2M/2 PLAN program only, not a patch or explanation.",
-        ].join("\n\n");
-        reply = await requestPlan(repairRequest);
+      let parsed: Plan;
+      try {
         parsed = parseW2MPlan(reply);
-        issues = parsed.rooms?.length ? roomLayoutIssues(parsed.rooms) : ["يجب تسمية الغرف والممرات."]
+      } catch (reason) {
+        const detail = reason instanceof Error ? reason.message : "تعذر تحليل برنامج W2M/3.";
+        const line = lineFromDiagnostic(detail);
+        if (line === null) throw reason;
+        const repaired = await repairInvalidLines(
+          reply,
+          [issueAtLine(detail, line)],
+          (repairPrompt) => requestLineRepair(providerId, repairPrompt, controller.signal),
+          (candidate): LineRepairIssue[] => {
+            try {
+              parseW2MPlan(candidate);
+              return [];
+            } catch (caught) {
+              const nextDetail = caught instanceof Error ? caught.message : "تعذر تحليل برنامج W2M/3.";
+              const nextLine = lineFromDiagnostic(nextDetail);
+              return nextLine === null ? [{ message: nextDetail, lines: [] }] : [issueAtLine(nextDetail, nextLine)];
+            }
+          },
+        );
+        reply = repaired.source;
+        setRawReply(reply);
+        parsed = parseW2MPlan(reply);
       }
       let geometryAdjusted = false;
-      if (issues.length > 0) {
-        const walls = parsed.walls;
-        const xs = walls.flatMap((wall) => [wall.x1, wall.x2]);
-        const ys = walls.flatMap((wall) => [wall.y1, wall.y2]);
-        const rooms = parsed.rooms ?? [];
-        const repairedRooms = sourceImage ? null : tileRoomsIntoFootprint(rooms, {
+      let layoutIssues = parsed.rooms?.length ? roomLayoutIssues(parsed.rooms) : ["يجب تسمية الغرف والممرات حتى يمكن التحقق من توزيع المساحة."];
+      if (layoutIssues.length && !sourceImage) {
+        const xs = parsed.walls.flatMap((wall) => [wall.x1, wall.x2]);
+        const ys = parsed.walls.flatMap((wall) => [wall.y1, wall.y2]);
+        const repairedRooms = tileRoomsIntoFootprint(parsed.rooms ?? [], {
           x: Math.min(...xs), y: Math.min(...ys),
           width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys),
         });
-        if (!repairedRooms) {
-          throw new Error(`لم أستطع اعتماد المخطط بعد محاولتي إصلاح بسبب فراغات أو تداخلات هندسية: ${issues.join(" ")}`);
+        if (repairedRooms) {
+          parsed = { ...parsed, rooms: repairedRooms };
+          layoutIssues = roomLayoutIssues(repairedRooms);
+          geometryAdjusted = layoutIssues.length === 0;
         }
-        parsed = { ...parsed, rooms: repairedRooms };
-        issues = roomLayoutIssues(repairedRooms);
-        geometryAdjusted = true;
+      }
+      if (parsed.rooms?.length && buildCirculationDoors(parsed.rooms, parsed.units ?? "m").length < parsed.rooms.length) {
+        layoutIssues.push("الغرف لا تكوّن مسار أبواب متصلًا من المدخل إلى جميع الغرف.");
+      }
+      const roomLines = reply.split(/\r\n|\n|\r/).flatMap((line, index) =>
+        /^\s*ROOM\b/i.test(line) ? [index + 1] : []);
+      const validatePlan = (candidate: string): LineRepairIssue[] => {
+        try {
+          const value = parseW2MPlan(candidate);
+          const currentIssues = value.rooms?.length ? roomLayoutIssues(value.rooms) : ["يجب تسمية الغرف والممرات."];
+          if (value.rooms?.length && buildCirculationDoors(value.rooms, value.units ?? "m").length < value.rooms.length) {
+            currentIssues.push("لا تكوّن الغرف مسار أبواب متصلًا من مدخل إلى جميع الغرف.");
+          }
+          return currentIssues.map((message) => ({ message, lines: message.includes("سطر") ? [lineFromDiagnostic(message) ?? 0] : roomLines }));
+        } catch (caught) {
+          const message = caught instanceof Error ? caught.message : "تعذر تحليل المخطط.";
+          const line = lineFromDiagnostic(message);
+          return [{ message, lines: line === null ? [] : [line] }];
+        }
+      };
+      if (layoutIssues.length > 0 && sourceImage) {
+        const initialIssues = layoutIssues.map((message) => ({ message, lines: roomLines }));
+        setProgress("يطلب تصحيح سطور الغرف المتأثرة فقط...");
+        const repaired = await repairInvalidLines(
+          reply,
+          initialIssues,
+          (repairPrompt) => requestLineRepair(providerId, repairPrompt, controller.signal),
+          validatePlan,
+        );
+        reply = repaired.source;
+        setRawReply(reply);
+        parsed = parseW2MPlan(reply);
+        layoutIssues = roomLayoutIssues(parsed.rooms ?? []);
+      }
+      if (layoutIssues.length > 0) throw new Error(`تعذر اعتماد هندسة المخطط بعد الفحص المحلي: ${layoutIssues.join(" ")}`);
+      if (buildCirculationDoors(parsed.rooms ?? [], parsed.units ?? "m").length < (parsed.rooms ?? []).length) {
+        throw new Error("الغرف لا تكوّن مسار أبواب متصلًا؛ لم يتم تحميل المخطط.");
       }
       const units = parsed.units ?? "m";
       const circulationDoors = buildCirculationDoors(parsed.rooms ?? [], units);
       const planWalls = parsed.rooms?.length
         ? deriveWallsFromRooms(parsed.rooms, parsed.walls, units)
         : parsed.walls;
-      parsed = {
+      const finalPlan: Plan = {
         ...parsed,
         units,
         doors: placeOpeningsOnWalls(circulationDoors, planWalls, units),
+        windows: placeOpeningsOnWalls(parsed.windows ?? [], planWalls, units, 1.2),
       };
-      setPlan(parsed); setEditorSyncPlan(parsed); setView(engine2dEnabled ? "plan" : "model");
-      setProgress(geometryAdjusted
-        ? "أُعيد توزيع الغرف داخل حدود المبنى وضُبط مسار الدخول وأبواب الغرف؛ راجع المخطط قبل الاعتماد."
-        : "اكتمل المخطط وضُبط المدخل الرئيسي وأبواب الغرف ومسارات الحركة.");
-      try {
-        const finalSource = formatW2MPlan({
-          title: parsed.title ?? "مخطط معماري",
+      const finalSource = formatW2MPlan({
+          title: finalPlan.title ?? "مخطط معماري",
           units,
           walls: planWalls.map((wall) => ({
             ...wall,
             height: wall.height ?? 2.8,
             thickness: wall.thickness ?? 0.18,
           })),
-          rooms: parsed.rooms ?? [],
-          doors: (parsed.doors ?? []).map((door) => ({ ...door, width: door.width ?? 0.9, rotation: door.rotation ?? 0 })),
-          windows: (parsed.windows ?? []).map((window) => ({ ...window, width: window.width ?? 1.2, rotation: window.rotation ?? 0 })),
-        });
-        parseW2MPlan(finalSource);
-        const safeName = sanitizeArtifactFilename(parsed.title ?? "architectural-plan", "architectural-plan");
+          rooms: finalPlan.rooms ?? [],
+          doors: (finalPlan.doors ?? []).map((door) => ({ ...door, width: door.width ?? 0.9, rotation: door.rotation ?? 0 })),
+          windows: (finalPlan.windows ?? []).map((window) => ({ ...window, width: window.width ?? 1.2, rotation: window.rotation ?? 0 })),
+      });
+      const verifiedPlan = parseW2MPlan(finalSource);
+      const finalIssues = roomLayoutIssues(verifiedPlan.rooms);
+      if (!verifiedPlan.walls.length || !verifiedPlan.rooms.length || finalIssues.length > 0 ||
+        buildCirculationDoors(verifiedPlan.rooms, verifiedPlan.units).length < verifiedPlan.rooms.length ||
+        verifiedPlan.doors.length < verifiedPlan.rooms.length) {
+        throw new Error(`فشل التحقق النهائي من برنامج W2M/3: ${finalIssues.join(" ") || "الجدران أو الغرف أو مسار الأبواب غير مكتمل."}`);
+      }
+      setRawReply(finalSource);
+      setPlan(finalPlan); setEditorSyncPlan(finalPlan); setView(engine2dEnabled ? "plan" : "model");
+      setProgress(geometryAdjusted
+        ? "أُعيد توزيع الغرف محليًا، واجتاز برنامج W2M/3 فحوص الصيغة والتغطية والتداخل ومسار الأبواب قبل فتحه."
+        : "اجتاز برنامج W2M/3 فحوص الصيغة والتغطية والتداخل ومسار الأبواب قبل فتحه.");
+      try {
+        const safeName = sanitizeArtifactFilename(finalPlan.title ?? "architectural-plan", "architectural-plan");
         const delivery = await deliverArtifactToTelegram("architecture", `${safeName}.w2m`, finalSource, "text/plain;charset=utf-8");
         if (delivery.available) setProgress((current) => `${current}${delivery.delivered
           ? " تم إرسال ملف W2M إلى بوت تيليجرام."
@@ -563,9 +599,36 @@ Write one record per line, numeric values only, no commas or units suffixes. Ana
     </div>
     {(generating || progress) && <div className="architectural-progress"><Sparkles size={15}/>{translate(progress, language)}</div>}
     {error && <div className="architectural-error">{translate(error, language)}</div>}
-    <div className="architectural-viewbar"><div>{engine2dEnabled && <><button type="button" className={view === "plan" ? "active" : ""} onClick={() => setView("plan")}>{translate("المخطط 2D · OpenCalque", language)}</button><a href={`${serviceUrl(5174)}/?external=1&parentOrigin=${encodeURIComponent(window.location.origin)}`} target="_blank" rel="opener"><Eye/>{translate("فتح 2D في صفحة جديدة", language)}</a></>}{engine3dEnabled && <button type="button" className={view === "model" ? "active" : ""} onClick={() => void openInAedifex()} disabled={opening3d}><Eye/>{translate("عرض AI TaskFlow 3D", language)}</button>}</div>{engine3dEnabled && <div><button type="button" onClick={() => void openInAedifex()} disabled={opening3d}>{opening3d ? <LoaderCircle className="architectural-spin"/> : <Rotate3D/>}{opening3d ? translate("يجهز المشروع", language) : translate("تحويل وتعديل بـ AI TaskFlow 3D", language)}</button></div>}</div>
+    {(generating || rawReply) && <section className="architectural-reply">
+      <div className="architectural-reply-heading">
+        <strong>{translate("رد W2M/3 المباشر", language)}</strong>
+        <span>{generating
+          ? translate(progress || "بانتظار أول جزء من الرد...", language)
+          : error ? translate("لم يجتز البرنامج التحقق، ولم يتم تحميله.", language)
+            : translate("اكتمل التحقق من البرنامج.", language)}</span>
+      </div>
+      <div role="tablist">
+        <button type="button" role="tab" aria-selected={replyTab === "result"} onClick={() => setReplyTab("result")}>{translate("التحقق", language)}</button>
+        <button type="button" role="tab" aria-selected={replyTab === "program"} onClick={() => setReplyTab("program")}>{translate("برنامج W2M/3", language)}</button>
+      </div>
+      {replyTab === "program"
+        ? <pre
+          ref={rawReplyPanel}
+          role="tabpanel"
+          aria-live="off"
+          onScroll={(event) => {
+            const panel = event.currentTarget;
+            responsePinnedToBottom.current = panel.scrollHeight - panel.scrollTop - panel.clientHeight < 48;
+          }}
+        >{rawReply || translate("بانتظار أول جزء من الرد...", language)}</pre>
+        : <p role="tabpanel">{generating
+          ? translate("يظهر البرنامج هنا أثناء وصوله؛ لن يُعتمد المخطط قبل اجتياز فحوص الصيغة والهندسة.", language)
+          : error ? translate("لم يجتز البرنامج التحقق، ولم يتم تحميله.", language)
+            : translate(progress || "تم التحقق من البرنامج قبل تحميله في المحرر.", language)}</p>}
+    </section>}
+    <div className="architectural-viewbar"><div>{engine2dEnabled && <><button type="button" className={activeView === "plan" ? "active" : ""} onClick={() => setView("plan")}>{translate("المخطط 2D · OpenCalque", language)}</button><a href={`${serviceUrl(5174)}/?external=1&parentOrigin=${encodeURIComponent(window.location.origin)}`} target="_blank" rel="opener"><Eye/>{translate("فتح 2D في صفحة جديدة", language)}</a></>}{engine3dEnabled && <button type="button" className={activeView === "model" ? "active" : ""} onClick={() => void openInAedifex()} disabled={opening3d}><Eye/>{translate("عرض AI TaskFlow 3D", language)}</button>}</div>{engine3dEnabled && <div><button type="button" onClick={() => void openInAedifex()} disabled={opening3d}>{opening3d ? <LoaderCircle className="architectural-spin"/> : <Rotate3D/>}{opening3d ? translate("يجهز المشروع", language) : translate("تحويل وتعديل بـ AI TaskFlow 3D", language)}</button></div>}</div>
     <div className="architectural-workspace">
-      {view === "model" && !aedifexProject && <div className="architectural-model architectural-empty"><Building2/><span>{translate("اضغط «تحويل وتعديل بـ AI TaskFlow 3D» لإنشاء النموذج ثلاثي الأبعاد.", language)}</span></div>}
+      {activeView === "model" && !aedifexProject && <div className="architectural-model architectural-empty"><Building2/><span>{translate("اضغط «تحويل وتعديل بـ AI TaskFlow 3D» لإنشاء النموذج ثلاثي الأبعاد.", language)}</span></div>}
       {engine2dEnabled && <iframe
         ref={editorRef}
         className="architectural-plan-frame"
@@ -575,9 +638,9 @@ Write one record per line, numeric values only, no commas or units suffixes. Ana
           channel: "ai-taskflow:opencalque", type: "hello",
         }, serviceUrl(5174))}
         onError={() => setError("تعذر تحميل OpenCalque. تأكد من تشغيل خدمة المحرر على المنفذ 5174.")}
-        style={{ display: view === "plan" ? "block" : "none" }}
+        style={{ display: activeView === "plan" ? "block" : "none" }}
       />}
-      {engine2dEnabled && view === "plan" && !editorConnected && <div className="architectural-model-status" role="status"><LoaderCircle className="architectural-spin"/> {translate("جارٍ الاتصال بمحرر OpenCalque المحلي...", language)}</div>}
+      {engine2dEnabled && activeView === "plan" && !editorConnected && <div className="architectural-model-status" role="status"><LoaderCircle className="architectural-spin"/> {translate("جارٍ الاتصال بمحرر OpenCalque المحلي...", language)}</div>}
       {aedifexProject && <iframe
         className="architectural-model architectural-model-frame"
         src={aedifexProject}
@@ -585,19 +648,10 @@ Write one record per line, numeric values only, no commas or units suffixes. Ana
         allow="fullscreen; xr-spatial-tracking"
         onLoad={() => { setModelLoading(false); setModelLoadError(""); }}
         onError={() => { setModelLoading(false); setModelLoadError("تعذر تحميل محرك AI TaskFlow 3D."); }}
-        style={{ display: view === "model" ? "block" : "none", position: "absolute", inset: 0, width: "100%", height: "100%", zIndex: 3 }}
+        style={{ display: activeView === "model" ? "block" : "none", position: "absolute", inset: 0, width: "100%", height: "100%", zIndex: 3 }}
       />}
-      {view === "model" && modelLoading && <div className="architectural-model-status" role="status"><LoaderCircle className="architectural-spin"/> {translate("جارٍ تحميل المحرك ثلاثي الأبعاد لأول مرة...", language)}</div>}
-      {view === "model" && modelLoadError && <div className="architectural-model-status architectural-error" role="alert">{translate(modelLoadError, language)}</div>}
-      {rawReply && <section className="architectural-debug architectural-reply">
-        <div role="tablist">
-          <button type="button" role="tab" aria-selected={replyTab === "result"} onClick={() => setReplyTab("result")}>{translate("النتيجة", language)}</button>
-          <button type="button" role="tab" aria-selected={replyTab === "program"} onClick={() => setReplyTab("program")}>{translate("برنامج W2M/2", language)}</button>
-        </div>
-        {replyTab === "program"
-          ? <pre role="tabpanel">{rawReply}</pre>
-          : <p role="tabpanel">{translate("تم التحقق من توزيع الغرف ومسارات الحركة وتحديث المحرر.", language)}</p>}
-      </section>}
+      {activeView === "model" && modelLoading && <div className="architectural-model-status" role="status"><LoaderCircle className="architectural-spin"/> {translate("جارٍ تحميل المحرك ثلاثي الأبعاد لأول مرة...", language)}</div>}
+      {activeView === "model" && modelLoadError && <div className="architectural-model-status architectural-error" role="alert">{translate(modelLoadError, language)}</div>}
     </div>
   </section>;
 }

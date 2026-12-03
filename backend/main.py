@@ -78,6 +78,14 @@ from programming_workspace import (
     run_project_command,
     write_project_workspace,
 )
+from microcontroller_workspace import run_microcontroller_action
+from mcp_connections import (
+    MCPConnectionError,
+    bounded_tool_result,
+    connect_mcp,
+    public_tool,
+    validate_remote_endpoint,
+)
 
 APP_NAME = "AI TaskFlow Backend"
 ENVIRONMENT = os.getenv("TASKFLOW_ENV", "development").lower()
@@ -223,6 +231,84 @@ class ProviderPublic(BaseModel):
     is_default: bool
     created_at: str
 
+class McpConnectionCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=80)
+    transport: Literal["http", "stdio"]
+    endpoint: str = Field(default="", max_length=2000)
+    command: str = Field(default="", max_length=500)
+    args: list[str] = Field(default_factory=list, max_length=40)
+    headers: dict[str, str] = Field(default_factory=dict)
+    env: dict[str, str] = Field(default_factory=dict)
+
+    @field_validator("headers")
+    @classmethod
+    def validate_headers(cls, value: dict[str, str]) -> dict[str, str]:
+        if len(value) > 30:
+            raise ValueError("At most 30 HTTP headers may be configured.")
+        for name, content in value.items():
+            if not re.fullmatch(r"[!#$%&'*+.^_`|~0-9A-Za-z-]{1,100}", name):
+                raise ValueError("An HTTP header name is invalid.")
+            if len(content) > 4000 or "\r" in content or "\n" in content:
+                raise ValueError("An HTTP header value is invalid or too long.")
+        if sum(len(name) + len(content) for name, content in value.items()) > 20000:
+            raise ValueError("The configured HTTP headers are too large.")
+        return value
+
+    @field_validator("env")
+    @classmethod
+    def validate_environment(cls, value: dict[str, str]) -> dict[str, str]:
+        if len(value) > 40:
+            raise ValueError("At most 40 environment variables may be configured.")
+        for name, content in value.items():
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,99}", name):
+                raise ValueError("An environment variable name is invalid.")
+            if len(content) > 4000 or "\x00" in content:
+                raise ValueError("An environment variable value is invalid or too long.")
+        if sum(len(name) + len(content) for name, content in value.items()) > 20000:
+            raise ValueError("The configured environment variables are too large.")
+        return value
+
+    @model_validator(mode="after")
+    def validate_transport_config(self) -> "McpConnectionCreate":
+        if sum(len(item) for item in self.args) > 12000:
+            raise ValueError("The configured MCP arguments are too large.")
+        if self.transport == "http":
+            if not self.endpoint or self.command or self.args or self.env:
+                raise ValueError("HTTP connections require an endpoint and cannot include a local command.")
+            self.endpoint = validate_remote_endpoint(self.endpoint)
+        else:
+            if not self.command.strip() or self.endpoint or self.headers:
+                raise ValueError("Local connections require a command and cannot include an HTTP endpoint.")
+            if os.getenv("VERCEL") == "1" or ENVIRONMENT == "production":
+                raise ValueError("Local stdio MCP servers are available only in the desktop backend.")
+            self.command = self.command.strip()
+            executable = self.command.replace("\\", "/").rsplit("/", 1)[-1].lower()
+            if executable in {"cmd", "cmd.exe", "powershell", "powershell.exe", "pwsh", "pwsh.exe", "bash", "sh", "zsh", "fish", "wscript.exe", "cscript.exe"}:
+                raise ValueError("Configure the MCP server executable directly; shell wrappers are not allowed.")
+        return self
+
+class McpConnectionEnabled(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool
+
+class McpTestApproval(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    confirmed: bool = False
+
+class McpToolCall(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    tool_name: str = Field(min_length=1, max_length=200)
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    confirmed: bool = False
+
+    @field_validator("arguments")
+    @classmethod
+    def validate_arguments_size(cls, value: dict[str, Any]) -> dict[str, Any]:
+        if len(json.dumps(value, ensure_ascii=False)) > 64000:
+            raise ValueError("MCP tool arguments exceed the 64 KB limit.")
+        return value
+
 class ChatRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     provider_id: str
@@ -234,10 +320,17 @@ class ChatRequest(BaseModel):
     history: list[dict[str, str]] = Field(default_factory=list, max_length=20)
 
 
+class SpeechSynthesisSegment(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str = Field(min_length=1, max_length=2000)
+    pause_after_ms: int = Field(default=0, ge=0, le=3000)
+
+
 class SpeechSynthesisRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     language: Literal["ar", "en"]
-    text: str = Field(min_length=1, max_length=5000)
+    text: str | None = Field(default=None, min_length=1, max_length=5000)
+    segments: list[SpeechSynthesisSegment] = Field(default_factory=list, max_length=120)
 
 
 class SpeechTranscriptionResponse(BaseModel):
@@ -270,6 +363,21 @@ class ProgrammingWorkspaceRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     project_id: str = Field(min_length=32, max_length=32)
     files: list[ProgrammingFile] = Field(default_factory=list, max_length=60)
+
+
+class MicrocontrollerActionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    action: Literal[
+        "status", "boards", "cores", "libraries", "search-cores", "search-libraries",
+        "update-index", "install-core", "install-library", "compile", "upload",
+    ]
+    project_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
+    files: list[ProgrammingFile] = Field(default_factory=list, max_length=60)
+    query: str | None = Field(default=None, max_length=100)
+    identifier: str | None = Field(default=None, max_length=180)
+    fqbn: str | None = Field(default=None, max_length=300)
+    port: str | None = Field(default=None, max_length=128)
+    additional_urls: list[str] = Field(default_factory=list, max_length=3)
 
 
 class GitHubRepositoryCloneRequest(BaseModel):
@@ -652,6 +760,57 @@ def get_provider_row(provider_id: str, user: dict[str, Any] | None = None):
     if row is None:
         raise HTTPException(status_code=404, detail="Provider not found.")
     return row
+
+def mcp_scope(user: dict[str, Any] | None) -> tuple[str, tuple[Any, ...]]:
+    if user is None:
+        return "user_id IS NULL", ()
+    if user["role"] == "admin":
+        return "(user_id = ? OR user_id IS NULL)", (user["id"],)
+    return "user_id = ?", (user["id"],)
+
+
+def get_mcp_connection(connection_id: str, user: dict[str, Any] | None) -> Any:
+    scope, values = mcp_scope(user)
+    with db_connection() as db:
+        row = db.execute(
+            f"SELECT * FROM mcp_connections WHERE id = ? AND {scope}",
+            (connection_id, *values),
+        ).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="MCP connection not found.")
+    return row
+
+
+def mcp_connection_config(row: Any) -> dict[str, Any]:
+    encrypted_args = row["encrypted_args_json"]
+    return {
+        "transport": row["transport"],
+        "endpoint": row["endpoint"],
+        "command": row["command"],
+        "args": json.loads(decrypt_secret(encrypted_args)) if encrypted_args else json.loads(row["args_json"]),
+        "headers": json.loads(decrypt_secret(row["encrypted_headers_json"])) if row["encrypted_headers_json"] else {},
+        "env": json.loads(decrypt_secret(row["encrypted_env_json"])) if row["encrypted_env_json"] else {},
+    }
+
+
+def public_mcp_connection(row: Any) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "name": row["name"],
+        "transport": row["transport"],
+        "endpoint": row["endpoint"],
+        "command": row["command"],
+        "argument_count": len(
+            json.loads(decrypt_secret(row["encrypted_args_json"]))
+            if row["encrypted_args_json"] else json.loads(row["args_json"])
+        ),
+        "enabled": bool(row["enabled"]),
+        "has_auth": bool(row["encrypted_headers_json"] or row["encrypted_env_json"]),
+        "tool_count": len(json.loads(row["tools_json"])),
+        "tools": json.loads(row["tools_json"]),
+        "created_at": str(row["created_at"]),
+    }
+
 
 def public_provider(row: Any) -> ProviderPublic:
     return ProviderPublic(
@@ -2356,6 +2515,7 @@ def delete_account_data(db: Any, user_id: str) -> None:
     db.execute("DELETE FROM github_accounts WHERE user_id = ?", (user_id,))
     db.execute("DELETE FROM github_oauth_flows WHERE user_id = ?", (user_id,))
     db.execute("DELETE FROM telegram_bots WHERE user_id = ?", (user_id,))
+    db.execute("DELETE FROM mcp_connections WHERE user_id = ?", (user_id,))
     db.execute("DELETE FROM providers WHERE user_id = ?", (user_id,))
     db.execute("DELETE FROM app_data WHERE user_id = ?", (user_id,))
     db.execute("DELETE FROM users WHERE id = ?", (user_id,))
@@ -2551,6 +2711,34 @@ async def run_programming_command(
         payload.shell,
         payload.command,
         files,
+    )
+
+
+@app.post("/api/microcontrollers/run", dependencies=[Depends(require_api_token)])
+async def run_microcontroller_command(
+    payload: MicrocontrollerActionRequest,
+    request: Request,
+    principal: dict[str, Any] | None = Depends(require_api_token),
+):
+    if not request_is_loopback(request):
+        raise HTTPException(
+            status_code=403,
+            detail="Microcontroller tools are only available from this device.",
+        )
+    if payload.action != "status" and auth_settings()["multi_user_enabled"] and (
+        principal is None or principal.get("role") != "admin"
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Only the local administrator may manage hardware and install board tools.",
+        )
+    owner_id = principal["id"] if principal else None
+    arguments = payload.model_dump(exclude={"action"})
+    return await asyncio.to_thread(
+        run_microcontroller_action,
+        owner_id,
+        payload.action,
+        **arguments,
     )
 
 
@@ -3447,6 +3635,52 @@ def synthesize_piper_wav(language: str, text: str) -> bytes:
     return output.getvalue()
 
 
+def synthesize_piper_segments_wav(
+    language: str,
+    segments: list[SpeechSynthesisSegment],
+) -> bytes:
+    voice = load_piper_voice(language)
+    audio_chunks: list[bytes] = []
+    audio_format: tuple[int, int, int, str, str] | None = None
+    for segment in segments:
+        text = segment.text.strip()
+        if not text:
+            continue
+        chunk_output = io.BytesIO()
+        with wave.open(chunk_output, "wb") as chunk_file:
+            voice.synthesize_wav(text, chunk_file)
+        with wave.open(io.BytesIO(chunk_output.getvalue()), "rb") as chunk_file:
+            chunk_format = (
+                chunk_file.getnchannels(),
+                chunk_file.getsampwidth(),
+                chunk_file.getframerate(),
+                chunk_file.getcomptype(),
+                chunk_file.getcompname(),
+            )
+            if audio_format is None:
+                audio_format = chunk_format
+            elif chunk_format != audio_format:
+                raise RuntimeError("Piper returned inconsistent audio formats for narration segments.")
+            audio_chunks.append(chunk_file.readframes(chunk_file.getnframes()))
+        if segment.pause_after_ms:
+            if audio_format is None:
+                raise RuntimeError("Piper returned no audio for a narration segment.")
+            channels, sample_width, sample_rate, _, _ = audio_format
+            silence_frames = round(sample_rate * segment.pause_after_ms / 1000)
+            audio_chunks.append(bytes(silence_frames * channels * sample_width))
+
+    if audio_format is None or not audio_chunks:
+        raise HTTPException(status_code=422, detail="نص التعليق الصوتي لا يحتوي كلمات قابلة للنطق.")
+    channels, sample_width, sample_rate, _, _ = audio_format
+    output = io.BytesIO()
+    with wave.open(output, "wb") as wav_file:
+        wav_file.setnchannels(channels)
+        wav_file.setsampwidth(sample_width)
+        wav_file.setframerate(sample_rate)
+        wav_file.writeframes(b"".join(audio_chunks))
+    return output.getvalue()
+
+
 @app.post("/api/speech/synthesize", dependencies=[Depends(require_api_token)])
 async def synthesize_speech(payload: SpeechSynthesisRequest):
     if not piper_voice_installed(payload.language):
@@ -3454,7 +3688,17 @@ async def synthesize_speech(payload: SpeechSynthesisRequest):
             status_code=409,
             detail="حمّل الصوت المحلي لهذه اللغة أولًا من لوحة المدرّب.",
         )
-    audio = await asyncio.to_thread(synthesize_piper_wav, payload.language, payload.text.strip())
+    segments = [segment for segment in payload.segments if segment.text.strip()]
+    if segments:
+        if sum(len(segment.text) for segment in segments) > 5000:
+            raise HTTPException(status_code=422, detail="نص التعليق الصوتي يتجاوز الحد المسموح.")
+        if sum(segment.pause_after_ms for segment in segments) > 60_000:
+            raise HTTPException(status_code=422, detail="إجمالي فترات الصمت يتجاوز الحد المسموح.")
+        audio = await asyncio.to_thread(synthesize_piper_segments_wav, payload.language, segments)
+    elif payload.text and payload.text.strip():
+        audio = await asyncio.to_thread(synthesize_piper_wav, payload.language, payload.text.strip())
+    else:
+        raise HTTPException(status_code=422, detail="أرسل نص التعليق الصوتي أو مقاطعه.")
     return Response(
         content=audio,
         media_type="audio/wav",
@@ -4603,6 +4847,200 @@ async def install_public_skill_to_taskflow(
         "target": "taskflow-account",
         "skill": skill_record,
     }
+
+
+@app.get("/api/mcp/registry", dependencies=[Depends(require_api_token)])
+async def search_mcp_registry(
+    search: str = Query(default="", max_length=100),
+    principal: dict[str, Any] | None = Depends(require_api_token),
+):
+    params: dict[str, Any] = {"limit": 30}
+    if search.strip():
+        params["search"] = search.strip()
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            response = await client.get("https://registry.modelcontextprotocol.io/v0/servers", params=params)
+            response.raise_for_status()
+            payload = response.json()
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail="The public MCP registry is temporarily unavailable.") from exc
+
+    servers: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for entry in payload.get("servers", []):
+        server = entry.get("server", {})
+        registry_status = entry.get("_meta", {}).get("io.modelcontextprotocol.registry/official", {})
+        if registry_status.get("status") not in {None, "active"} or registry_status.get("isLatest") is False:
+            continue
+        remotes = server.get("remotes", [])
+        remote = next((item for item in remotes if item.get("type") == "streamable-http"), None)
+        name = server.get("name")
+        endpoint = remote.get("url") if remote else ""
+        if not isinstance(name, str) or not name or not isinstance(endpoint, str) or not endpoint or name in seen:
+            continue
+        seen.add(name)
+        servers.append({
+            "name": name[:200],
+            "title": str(server.get("title") or name)[:200],
+            "description": str(server.get("description") or "")[:1000],
+            "endpoint": endpoint[:2000],
+            "website_url": str(server.get("websiteUrl") or "")[:1000],
+        })
+    return {"servers": servers}
+
+
+@app.get("/api/mcp/connections", dependencies=[Depends(require_api_token)])
+async def list_mcp_connections(principal: dict[str, Any] | None = Depends(require_api_token)):
+    scope, values = mcp_scope(principal)
+    with db_connection() as db:
+        rows = db.execute(
+            f"SELECT * FROM mcp_connections WHERE {scope} ORDER BY created_at DESC",
+            values,
+        ).fetchall()
+    return [public_mcp_connection(row) for row in rows]
+
+
+@app.post("/api/mcp/connections", status_code=201, dependencies=[Depends(require_api_token)])
+async def create_mcp_connection(
+    payload: McpConnectionCreate,
+    principal: dict[str, Any] | None = Depends(require_api_token),
+):
+    connection_id = str(uuid.uuid4())
+    owner_id = principal["id"] if principal else None
+    with db_connection() as db:
+        db.execute(
+            """
+            INSERT INTO mcp_connections
+                (id, user_id, name, transport, endpoint, command, args_json, encrypted_args_json,
+                 encrypted_headers_json, encrypted_env_json)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                connection_id,
+                owner_id,
+                payload.name.strip(),
+                payload.transport,
+                payload.endpoint,
+                payload.command,
+                "[]",
+                encrypt_secret(json.dumps(payload.args, ensure_ascii=False)) if payload.args else "",
+                encrypt_secret(json.dumps(payload.headers)) if payload.headers else "",
+                encrypt_secret(json.dumps(payload.env)) if payload.env else "",
+            ),
+        )
+        row = db.execute("SELECT * FROM mcp_connections WHERE id = ?", (connection_id,)).fetchone()
+    return public_mcp_connection(row)
+
+
+@app.patch("/api/mcp/connections/{connection_id}", dependencies=[Depends(require_api_token)])
+async def set_mcp_connection_enabled(
+    connection_id: str,
+    payload: McpConnectionEnabled,
+    principal: dict[str, Any] | None = Depends(require_api_token),
+):
+    row = get_mcp_connection(connection_id, principal)
+    if payload.enabled and not json.loads(row["tools_json"]):
+        raise HTTPException(status_code=409, detail="Test the MCP connection before enabling it.")
+    with db_connection() as db:
+        db.execute(
+            "UPDATE mcp_connections SET enabled = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            (int(payload.enabled), connection_id),
+        )
+        updated = db.execute("SELECT * FROM mcp_connections WHERE id = ?", (connection_id,)).fetchone()
+    return public_mcp_connection(updated)
+
+
+@app.delete("/api/mcp/connections/{connection_id}", status_code=204, dependencies=[Depends(require_api_token)])
+async def delete_mcp_connection(
+    connection_id: str,
+    principal: dict[str, Any] | None = Depends(require_api_token),
+):
+    row = get_mcp_connection(connection_id, principal)
+    with db_connection() as db:
+        db.execute("DELETE FROM mcp_connections WHERE id = ?", (row["id"],))
+    return Response(status_code=204)
+
+
+@app.post("/api/mcp/connections/{connection_id}/test", dependencies=[Depends(require_api_token)])
+async def test_mcp_connection(
+    connection_id: str,
+    payload: McpTestApproval,
+    principal: dict[str, Any] | None = Depends(require_api_token),
+):
+    if not payload.confirmed:
+        raise HTTPException(status_code=428, detail="Confirm before starting or connecting to an MCP server.")
+    row = get_mcp_connection(connection_id, principal)
+    try:
+        async with connect_mcp(mcp_connection_config(row)) as client:
+            tools = [public_tool(tool) for tool in (await client.list_tools()).tools[:100]]
+            server_info = client.server_info
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except MCPConnectionError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    tools_json = json.dumps(tools, ensure_ascii=False)
+    with db_connection() as db:
+        db.execute(
+            "UPDATE mcp_connections SET tools_json = ?, enabled = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            (tools_json, connection_id),
+        )
+    return {
+        "ok": True,
+        "server_name": server_info.name if server_info else row["name"],
+        "tools": tools,
+        "enabled": True,
+    }
+
+
+@app.get("/api/mcp/tools", dependencies=[Depends(require_api_token)])
+async def list_enabled_mcp_tools(principal: dict[str, Any] | None = Depends(require_api_token)):
+    scope, values = mcp_scope(principal)
+    with db_connection() as db:
+        rows = db.execute(
+            f"SELECT id, name, transport, tools_json FROM mcp_connections WHERE {scope} AND enabled = 1",
+            values,
+        ).fetchall()
+    connections: list[dict[str, Any]] = []
+    for row in rows:
+        connection = {"server_id": row["id"], "server_name": row["name"], "transport": row["transport"], "tools": []}
+        for tool in json.loads(row["tools_json"]):
+            connection["tools"].append(tool)
+            if len(json.dumps(connections + [connection], ensure_ascii=False)) > 4_000:
+                connection["tools"].pop()
+                break
+        if connection["tools"]:
+            connections.append(connection)
+        if len(json.dumps(connections, ensure_ascii=False)) > 4_000:
+            break
+    return {"connections": connections}
+
+
+@app.post("/api/mcp/connections/{connection_id}/call", dependencies=[Depends(require_api_token)])
+async def call_mcp_tool(
+    connection_id: str,
+    payload: McpToolCall,
+    principal: dict[str, Any] | None = Depends(require_api_token),
+):
+    if not payload.confirmed:
+        raise HTTPException(status_code=428, detail="Explicit user confirmation is required for every MCP tool call.")
+    row = get_mcp_connection(connection_id, principal)
+    if not row["enabled"]:
+        raise HTTPException(status_code=409, detail="Enable and test this MCP connection before using its tools.")
+    known_tools = json.loads(row["tools_json"])
+    if not any(tool.get("name") == payload.tool_name for tool in known_tools):
+        raise HTTPException(status_code=404, detail="The requested tool is not in the tested MCP tool list.")
+    try:
+        async with connect_mcp(mcp_connection_config(row)) as client:
+            result = await client.call_tool(payload.tool_name, payload.arguments)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except MCPConnectionError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return bounded_tool_result(result)
 
 
 @app.get("/api/providers", response_model=list[ProviderPublic], dependencies=[Depends(require_api_token)])
