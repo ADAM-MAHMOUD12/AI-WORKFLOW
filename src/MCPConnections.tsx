@@ -36,6 +36,7 @@ type McpConnection = {
   argument_count: number;
   enabled: boolean;
   has_auth: boolean;
+  canva_client_configured: boolean;
   tool_count: number;
   tools: McpTool[];
 };
@@ -51,12 +52,20 @@ type RegistryServer = {
 type DraftTransport = "http" | "stdio";
 type McpTab = "discover" | "connections" | "add";
 
+const CANVA_MCP_ENDPOINT = "https://api.canva.com/connect/v1/mcp";
+const LEGACY_CANVA_MCP_ENDPOINT = "https://mcp.canva.com/mcp";
+
+function isCanvaEndpoint(endpoint: string) {
+  const normalized = endpoint.replace(/\/+$/, "");
+  return normalized === CANVA_MCP_ENDPOINT || normalized === LEGACY_CANVA_MCP_ENDPOINT;
+}
+
 const featuredServers: Array<RegistryServer & { brand: "canva" | "higgsfield"; category: string }> = [
   {
     name: "com.canva.mcp/mcp",
     title: "Canva",
     description: "Create, search, edit, and export designs and assets from Canva.",
-    endpoint: "https://mcp.canva.com/mcp",
+    endpoint: CANVA_MCP_ENDPOINT,
     website_url: "https://www.canva.com",
     brand: "canva",
     category: "Design",
@@ -72,13 +81,22 @@ const featuredServers: Array<RegistryServer & { brand: "canva" | "higgsfield"; c
   },
 ];
 
+function canvaCallbackUri() {
+  const callback = new URL(API_BASE);
+  callback.hostname = "127.0.0.1";
+  callback.pathname = "/api/mcp/oauth/callback";
+  callback.search = "";
+  callback.hash = "";
+  return callback.toString();
+}
+
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
   if (init?.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
   const response = await apiFetch(`${API_BASE}${path}`, { ...init, headers });
   if (!response.ok) {
     if (response.status === 404 && path.startsWith("/api/mcp/")) {
-      throw new Error("MCP_API_NOT_FOUND");
+      throw new Error(path.endsWith("/oauth-status") ? "MCP_OAUTH_API_NOT_FOUND" : "MCP_API_NOT_FOUND");
     }
     let detail = `Request failed (${response.status})`;
     try {
@@ -95,10 +113,15 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 function formatMcpError(reason: unknown, english: boolean) {
+  if (reason instanceof Error && reason.message === "MCP_OAUTH_API_NOT_FOUND") {
+    return english
+      ? "The local backend is older than this Canva connector. Restart TaskFlow from this project's start-all.bat, then retry."
+      : "نسخة الخادم المحلي أقدم من موصل Canva الحالي. أعد تشغيل TaskFlow من ملف start-all.bat داخل مجلد هذا المشروع ثم أعد المحاولة.";
+  }
   if (reason instanceof Error && reason.message === "MCP_API_NOT_FOUND") {
     return english
-      ? "This local backend does not have the MCP API. Close this TaskFlow window and restart start-all.bat from the local project."
-      : "خادم اللوكال لا يحتوي مسارات MCP المطلوبة. أغلق TaskFlow ثم أعد تشغيل start-all.bat من مجلد المشروع المحلي.";
+      ? "This local backend does not have the required MCP API. Restart TaskFlow from this project's start-all.bat, then retry."
+      : "الخادم المحلي لا يحتوي مسارات MCP المطلوبة. أعد تشغيل TaskFlow من ملف start-all.bat داخل مجلد هذا المشروع ثم أعد المحاولة.";
   }
   if (reason instanceof TypeError && /fetch/i.test(reason.message)) {
     return english
@@ -148,6 +171,9 @@ export default function MCPConnections({ onOpenChat }: { onOpenChat: () => void 
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [testedTools, setTestedTools] = useState<Record<string, McpTool[]>>({});
+  const [canvaCredentials, setCanvaCredentials] = useState<
+    Record<string, { clientId: string; clientSecret: string }>
+  >({});
 
   const loadConnections = useCallback(async () => {
     const result = await requestJson<McpConnection[]>("/api/mcp/connections");
@@ -237,7 +263,21 @@ export default function MCPConnections({ onOpenChat }: { onOpenChat: () => void 
   }
 
   async function testConnection(connection: McpConnection) {
-    const prompt = connection.transport === "stdio"
+    const isCanva = isCanvaEndpoint(connection.endpoint);
+    if (isCanva && !connection.canva_client_configured) {
+      const setup = document.getElementById(`mcp-canva-setup-${connection.id}`);
+      setup?.setAttribute("open", "");
+      setup?.scrollIntoView({ behavior: "smooth", block: "center" });
+      setError(english
+        ? "Set up your Canva Developer Portal app first. Register the callback URL shown below and save its Client ID and Secret."
+        : "أعدّ تطبيقك في بوابة Canva أولًا. سجّل رابط الرجوع الظاهر أدناه ثم احفظ معرّف العميل والسر.");
+      return;
+    }
+    const prompt = isCanva
+      ? (english
+        ? "Connect to Canva and load its available tools? TaskFlow will open Canva in your browser so you can approve access. Your Canva password is never entered or stored in TaskFlow."
+        : "هل تريد ربط Canva وتحميل الأدوات المتاحة؟ سيفتح TaskFlow صفحة Canva في المتصفح لتوافق على الوصول. لن نطلب كلمة مرور Canva أو نخزنها.")
+      : connection.transport === "stdio"
       ? (english
         ? `Start the local process "${connection.command}" with ${connection.argument_count} configured argument(s) and read its MCP tool list? Only proceed if you trust this command and its source.`
         : `هل تسمح بتشغيل "${connection.command}" محليًا مع ${connection.argument_count} من المعاملات المحفوظة لقراءة أدوات MCP؟ وافق فقط إذا كنت تثق بالأمر ومصدره.`)
@@ -245,19 +285,121 @@ export default function MCPConnections({ onOpenChat }: { onOpenChat: () => void 
         ? `Connect to ${connection.endpoint} and read its MCP tool list? This sends a request to an external service.`
         : `هل تسمح بالاتصال بـ ${connection.endpoint} لقراءة أدوات MCP؟ سيُرسل طلب إلى خدمة خارجية.`);
     if (!window.confirm(prompt)) return;
+    const canvaWindow = isCanva
+      ? window.open("about:blank", "taskflow-canva-oauth", "popup,width=640,height=760")
+      : null;
+    if (isCanva && !canvaWindow) {
+      setError(english
+        ? "Allow pop-ups for TaskFlow, then retry connecting Canva."
+        : "اسمح بالنوافذ المنبثقة لـ TaskFlow ثم أعد محاولة ربط Canva.");
+      return;
+    }
+    if (canvaWindow) canvaWindow.opener = null;
     setBusy(connection.id);
     setError("");
-    setNotice("");
+    setNotice(isCanva
+      ? (english ? "Starting a secure Canva connection…" : "جارٍ بدء اتصال آمن مع Canva…")
+      : "");
+    let canvaAuthorizationOpened = false;
     try {
-      const result = await requestJson<{ tools: McpTool[] }>(`/api/mcp/connections/${connection.id}/test`, {
+      const testRequest = requestJson<{ tools: McpTool[] }>(`/api/mcp/connections/${connection.id}/test`, {
         method: "POST",
         body: JSON.stringify({ confirmed: true }),
       });
+      if (isCanva) {
+        const testSettled = testRequest.then(() => true, () => true);
+        const deadline = Date.now() + 60_000;
+        while (!canvaAuthorizationOpened && Date.now() < deadline) {
+          const settled = await Promise.race([
+            testSettled,
+            new Promise<boolean>((resolve) => window.setTimeout(() => resolve(false), 350)),
+          ]);
+          if (settled) break;
+
+          const oauthStatus = await requestJson<{ waiting: boolean; authorization_url: string | null }>(
+            `/api/mcp/connections/${connection.id}/oauth-status`,
+          );
+          if (oauthStatus.authorization_url) {
+            const authorizationUrl = new URL(oauthStatus.authorization_url);
+            if (
+              authorizationUrl.protocol !== "https:" ||
+              !(authorizationUrl.hostname === "canva.com" || authorizationUrl.hostname.endsWith(".canva.com"))
+            ) {
+              throw new Error("Canva returned an invalid authorization URL.");
+            }
+            canvaWindow?.location.replace(authorizationUrl.toString());
+            canvaAuthorizationOpened = true;
+            setNotice(english
+              ? "Approve TaskFlow in the Canva window to finish connecting."
+              : "وافق على ربط TaskFlow في نافذة Canva لإكمال الاتصال.");
+          }
+        }
+        if (!canvaAuthorizationOpened && !(await testSettled)) {
+          throw new Error(english
+            ? "Canva did not start its authorization flow. Check the local backend and retry."
+            : "لم يبدأ Canva تدفق التفويض. تحقق من الخادم المحلي ثم أعد المحاولة.");
+        }
+      }
+
+      const result = await testRequest;
+      if (isCanva && !canvaAuthorizationOpened) canvaWindow?.close();
       setTestedTools((current) => ({ ...current, [connection.id]: result.tools }));
       await loadConnections();
       setNotice(english
         ? `Connected to ${connection.name}. ${result.tools.length} tools are available to AI after approval.`
         : `تم الاتصال بـ ${connection.name}. أصبحت ${result.tools.length} أداة متاحة للذكاء الاصطناعي بعد موافقتك.`);
+    } catch (reason) {
+      if (canvaWindow && !canvaAuthorizationOpened) {
+        canvaWindow.document.title = english ? "Canva connection needs attention" : "تعذّر بدء اتصال Canva";
+        const heading = canvaWindow.document.createElement("h2");
+        heading.textContent = english ? "TaskFlow could not start Canva" : "تعذّر على TaskFlow بدء ربط Canva";
+        const message = canvaWindow.document.createElement("p");
+        message.textContent = formatMcpError(reason, english);
+        const closeButton = canvaWindow.document.createElement("button");
+        closeButton.type = "button";
+        closeButton.textContent = english ? "Close this window" : "إغلاق النافذة";
+        closeButton.addEventListener("click", () => canvaWindow.close());
+        canvaWindow.document.body.replaceChildren(heading, message, closeButton);
+        canvaWindow.document.body.style.cssText =
+          "font:16px/1.6 system-ui,sans-serif;max-width:560px;margin:12vh auto;padding:24px;color:#eee;background:#111;border-radius:16px";
+        heading.style.color = "#ffb8ad";
+        closeButton.style.cssText =
+          "padding:9px 14px;margin-top:12px;border:1px solid #555;border-radius:8px;color:#eee;background:#222;cursor:pointer";
+      }
+      setError(formatMcpError(reason, english));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function saveCanvaCredentials(event: React.FormEvent<HTMLFormElement>, connection: McpConnection) {
+    event.preventDefault();
+    const credentials = canvaCredentials[connection.id];
+    if (!credentials?.clientId.trim() || !credentials.clientSecret) {
+      setError(english
+        ? "Enter the Client ID and Client Secret from your Canva Developer Portal app."
+        : "أدخل معرّف العميل والسر من تطبيق Canva في بوابة المطورين.");
+      return;
+    }
+    setBusy(`${connection.id}:credentials`);
+    setError("");
+    setNotice("");
+    try {
+      await requestJson<{ configured: boolean; redirect_uri: string }>(
+        `/api/mcp/connections/${connection.id}/canva-credentials`,
+        {
+          method: "PUT",
+          body: JSON.stringify({
+            client_id: credentials.clientId,
+            client_secret: credentials.clientSecret,
+          }),
+        },
+      );
+      setCanvaCredentials((current) => ({ ...current, [connection.id]: { clientId: "", clientSecret: "" } }));
+      await loadConnections();
+      setNotice(english
+        ? "Canva app credentials were saved encrypted. Confirm the exact callback URL is registered in Canva, then connect."
+        : "حُفظت بيانات تطبيق Canva مشفّرة. تأكد من تسجيل رابط الرجوع نفسه في Canva ثم ابدأ الاتصال.");
     } catch (reason) {
       setError(formatMcpError(reason, english));
     } finally {
@@ -340,6 +482,18 @@ export default function MCPConnections({ onOpenChat }: { onOpenChat: () => void 
       empty: "No MCP servers added yet.",
       tools: "tools",
       tested: "Test and load tools",
+      connectCanva: "Connect Canva account",
+      reconnectCanva: "Reconnect Canva",
+      canvaSetupFirst: "Set up Canva app first",
+      canvaAppSetup: "Set up Canva app",
+      canvaAppConfigured: "Canva app configured",
+      canvaAppIntro: "Canva requires an app created in its Developer Portal. Enable Canva MCP, then copy its credentials here. TaskFlow encrypts them on the local backend and never returns the secret.",
+      canvaClientId: "Canva Client ID",
+      canvaClientSecret: "Canva Client Secret",
+      canvaRedirectUri: "Register this exact redirect URL in Canva",
+      canvaSaveCredentials: "Save app credentials",
+      canvaDeveloperPortal: "Open Canva Developer Portal",
+      canvaDocs: "Canva MCP setup guide",
       enabled: "Available to AI",
       disabled: "Disabled",
       encrypted: "encrypted credentials",
@@ -388,6 +542,18 @@ export default function MCPConnections({ onOpenChat }: { onOpenChat: () => void 
       empty: "لم تتم إضافة خوادم MCP بعد.",
       tools: "أدوات",
       tested: "اختبار وتحميل الأدوات",
+      connectCanva: "ربط حساب Canva",
+      reconnectCanva: "إعادة ربط Canva",
+      canvaSetupFirst: "أعدّ تطبيق Canva أولًا",
+      canvaAppSetup: "إعداد تطبيق Canva",
+      canvaAppConfigured: "تطبيق Canva مُعدّ",
+      canvaAppIntro: "يشترط Canva إنشاء تطبيق في بوابة المطورين وتفعيل Canva MCP. انسخ بياناته هنا؛ يشفرها TaskFlow في الخادم المحلي ولا يعيد السر إلى المتصفح.",
+      canvaClientId: "معرّف عميل Canva",
+      canvaClientSecret: "سر عميل Canva",
+      canvaRedirectUri: "سجّل رابط الرجوع هذا نفسه في Canva",
+      canvaSaveCredentials: "حفظ بيانات التطبيق",
+      canvaDeveloperPortal: "فتح بوابة Canva للمطورين",
+      canvaDocs: "دليل إعداد Canva MCP",
       enabled: "متاح للذكاء الاصطناعي",
       disabled: "معطّل",
       encrypted: "أسرار مشفّرة",
@@ -431,14 +597,65 @@ export default function MCPConnections({ onOpenChat }: { onOpenChat: () => void 
             <input type="checkbox" checked={connection.enabled} onChange={() => void toggleConnection(connection)} disabled={busy === connection.id || connection.tool_count === 0} />
             <span>{connection.enabled ? copy.enabled : copy.disabled}</span>
           </label>
-          <button type="button" className="mcp-secondary-button" onClick={() => void testConnection(connection)} disabled={busy === connection.id}>
+          <button type="button" className="mcp-secondary-button" onClick={() => void testConnection(connection)} disabled={busy === connection.id || busy === `${connection.id}:credentials`}>
             {busy === connection.id ? <LoaderCircle className="mcp-spin" size={15} /> : <RefreshCw size={15} />}
-            {copy.tested}
+            {isCanvaEndpoint(connection.endpoint)
+              ? connection.canva_client_configured ? copy.reconnectCanva : copy.canvaSetupFirst
+              : copy.tested}
           </button>
           <button type="button" className="mcp-icon-button danger" title={copy.remove} onClick={() => void deleteConnection(connection)} disabled={busy === connection.id}>
             <Trash2 size={16} />
           </button>
         </div>
+        {isCanvaEndpoint(connection.endpoint) && <details id={`mcp-canva-setup-${connection.id}`} className="mcp-canva-setup">
+          <summary>{connection.canva_client_configured ? copy.canvaAppConfigured : copy.canvaAppSetup}</summary>
+          <p>{copy.canvaAppIntro}</p>
+          <p>
+            <a href="https://www.canva.com/developers/apps" target="_blank" rel="noreferrer">{copy.canvaDeveloperPortal}<ExternalLink size={13} /></a>
+            {" · "}
+            <a href="https://www.canva.dev/docs/apps/mcp/access/" target="_blank" rel="noreferrer">{copy.canvaDocs}<ExternalLink size={13} /></a>
+          </p>
+          <label>
+            <span>{copy.canvaRedirectUri}</span>
+            <code dir="ltr">{canvaCallbackUri()}</code>
+          </label>
+          <form className="mcp-form" onSubmit={(event) => void saveCanvaCredentials(event, connection)}>
+            <label>
+              <span>{copy.canvaClientId}</span>
+              <input
+                autoComplete="off"
+                required
+                value={canvaCredentials[connection.id]?.clientId ?? ""}
+                onChange={(event) => setCanvaCredentials((current) => ({
+                  ...current,
+                  [connection.id]: { clientId: event.target.value, clientSecret: current[connection.id]?.clientSecret ?? "" },
+                }))}
+              />
+            </label>
+            <label>
+              <span>{copy.canvaClientSecret}</span>
+              <input
+                type="password"
+                autoComplete="new-password"
+                required
+                value={canvaCredentials[connection.id]?.clientSecret ?? ""}
+                onChange={(event) => setCanvaCredentials((current) => ({
+                  ...current,
+                  [connection.id]: { clientId: current[connection.id]?.clientId ?? "", clientSecret: event.target.value },
+                }))}
+              />
+            </label>
+            <div className="mcp-form-footer mcp-wide">
+              <span>{english
+                ? "Replacing these credentials clears the old Canva token; you will authorize again."
+                : "تغيير البيانات يمسح رمز Canva القديم وستحتاج إلى الموافقة من جديد."}</span>
+              <button type="submit" className="mcp-primary-button" disabled={busy === `${connection.id}:credentials`}>
+                {busy === `${connection.id}:credentials` ? <LoaderCircle className="mcp-spin" size={15} /> : <Check size={15} />}
+                {copy.canvaSaveCredentials}
+              </button>
+            </div>
+          </form>
+        </details>}
         {(testedTools[connection.id] ?? connection.tools).length > 0 && <details className="mcp-tool-list">
           <summary>{(testedTools[connection.id] ?? connection.tools).length} {copy.tools}</summary>
           <ul>{(testedTools[connection.id] ?? connection.tools).map((tool) => <li key={tool.name}>

@@ -21,7 +21,7 @@ import wave
 import threading
 import zipfile
 from functools import lru_cache
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timedelta, timezone
 from html import escape, unescape
 from html.parser import HTMLParser
@@ -99,7 +99,12 @@ from microcontroller_workspace import (
     run_microcontroller_action,
 )
 from mcp_connections import (
+    AuthorizationCodeResult,
     MCPConnectionError,
+    OAuthClientInformationFull,
+    OAuthClientMetadata,
+    OAuthClientProvider,
+    OAuthToken,
     bounded_tool_result,
     connect_mcp,
     public_tool,
@@ -110,12 +115,17 @@ APP_NAME = "AI TaskFlow Backend"
 ENVIRONMENT = os.getenv("TASKFLOW_ENV", "development").lower()
 DATABASE_PATH = Path(os.getenv("TASKFLOW_DATABASE", "./data/taskflow.db"))
 DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)
+CANVA_MCP_ENDPOINT = "https://api.canva.com/connect/v1/mcp"
+CANVA_MCP_LEGACY_ENDPOINTS = frozenset({"https://mcp.canva.com/mcp"})
+CANVA_OAUTH_ISSUER = "https://www.canva.com"
 PROGRAMMING_EXTENSIONS_ROOT = Path(__file__).resolve().parent / "data" / "programming-extensions"
 MAX_PROGRAMMING_EXTENSION_BYTES = 50 * 1024 * 1024
 THEME_STORE_REPOSITORY_URL = "https://github.com/ADAM-MAHMOUD12/AI-TASKFLOW-CODE-THEMES-EXTENSIONS.git"
 MAX_THEME_FILE_BYTES = 128 * 1024
 MAX_THEME_README_BYTES = 50_000
 MAX_THEME_PREVIEW_BYTES = 5 * 1024 * 1024
+MAX_MCP_TOOL_CATALOG_BYTES = 256 * 1024
+MAX_CHAT_MESSAGE_CHARS = 400_000
 THEME_COLOR_KEYS = {
     "editorBackground", "editorLineNumberForeground", "editorCursorForeground",
     "editorSelectionBackground", "editorLineHighlightBackground", "editorWhitespaceForeground",
@@ -311,6 +321,19 @@ class McpConnectionEnabled(BaseModel):
     model_config = ConfigDict(extra="forbid")
     enabled: bool
 
+class McpCanvaCredentials(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    client_id: str = Field(min_length=1, max_length=512)
+    client_secret: SecretStr = Field(min_length=1, max_length=4096)
+
+    @field_validator("client_id")
+    @classmethod
+    def validate_client_id(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized or any(character.isspace() for character in normalized):
+            raise ValueError("The Canva client ID must not be empty or contain whitespace.")
+        return normalized
+
 class McpTestApproval(BaseModel):
     model_config = ConfigDict(extra="forbid")
     confirmed: bool = False
@@ -332,7 +355,7 @@ class McpToolCall(BaseModel):
 class ChatRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     provider_id: str
-    message: str = Field(min_length=1, max_length=100000)
+    message: str = Field(min_length=1, max_length=MAX_CHAT_MESSAGE_CHARS)
     images: list[str] = Field(default_factory=list, max_length=3)
     system_prompt: str | None = Field(default=None, max_length=12000)
     temperature: float = Field(default=0.7, ge=0, le=2)
@@ -811,9 +834,12 @@ def get_mcp_connection(connection_id: str, user: dict[str, Any] | None) -> Any:
 
 def mcp_connection_config(row: Any) -> dict[str, Any]:
     encrypted_args = row["encrypted_args_json"]
+    endpoint = row["endpoint"]
+    if row["transport"] == "http" and is_canva_mcp_endpoint(endpoint):
+        endpoint = CANVA_MCP_ENDPOINT
     return {
         "transport": row["transport"],
-        "endpoint": row["endpoint"],
+        "endpoint": endpoint,
         "command": row["command"],
         "args": json.loads(decrypt_secret(encrypted_args)) if encrypted_args else json.loads(row["args_json"]),
         "headers": json.loads(decrypt_secret(row["encrypted_headers_json"])) if row["encrypted_headers_json"] else {},
@@ -821,19 +847,250 @@ def mcp_connection_config(row: Any) -> dict[str, Any]:
     }
 
 
+def is_canva_mcp_endpoint(endpoint: str) -> bool:
+    normalized = endpoint.strip().rstrip("/")
+    return normalized == CANVA_MCP_ENDPOINT or normalized in CANVA_MCP_LEGACY_ENDPOINTS
+
+
+def mcp_oauth_failure_detail(error: Exception) -> str:
+    message = str(error)
+    if isinstance(error, BaseExceptionGroup) and error.exceptions:
+        nested_errors = [item for item in error.exceptions if isinstance(item, Exception)]
+        if nested_errors:
+            return mcp_oauth_failure_detail(nested_errors[0])
+    if "state parameter mismatch" in message.lower():
+        return "Canva returned an invalid OAuth state. Start the Canva connection again."
+    if "authorization response issuer" in message.lower() and "mismatch" in message.lower():
+        return "Canva returned an unexpected OAuth issuer. Start the Canva connection again."
+    token_status = re.search(r"Token exchange failed \((\d{3})\)", message)
+    if token_status:
+        error_code = re.search(
+            r"""["']error["']\s*:\s*["'](invalid_grant|invalid_client|invalid_request|unauthorized_client|unsupported_grant_type|invalid_scope)["']""",
+            message,
+        )
+        if error_code and error_code.group(1) == "invalid_grant":
+            return (
+                f"Canva rejected the OAuth authorization code (HTTP {token_status.group(1)}, invalid_grant). "
+                "The code may have expired or already been used. Start a fresh Canva connection."
+            )
+        if error_code and error_code.group(1) == "invalid_client":
+            return (
+                f"Canva rejected this app's OAuth registration (HTTP {token_status.group(1)}, invalid_client). "
+                "Check the Client ID and Client Secret in Canva Developer Portal, then save them again in TaskFlow."
+            )
+        if error_code and error_code.group(1) == "invalid_request":
+            return (
+                f"Canva rejected the OAuth request (HTTP {token_status.group(1)}, invalid_request). "
+                "Check that the configured Canva app has Canva MCP enabled and the exact TaskFlow callback URL registered."
+            )
+        if error_code:
+            return (
+                f"Canva rejected the OAuth token request (HTTP {token_status.group(1)}, {error_code.group(1)}). "
+                "Start a fresh Canva connection."
+            )
+        return f"Canva rejected the OAuth token exchange (HTTP {token_status.group(1)}). Start a fresh Canva connection."
+    oauth_error = re.search(r"""["']error["']\s*:\s*["']([a-zA-Z0-9_-]{1,80})["']""", message)
+    if oauth_error:
+        return f"Canva OAuth failed with {oauth_error.group(1)}. Start the Canva connection again."
+    return f"Canva OAuth could not finish ({type(error).__name__}). Return to TaskFlow for details and retry."
+
+
+MCP_OAUTH_CALLBACKS: dict[str, dict[str, Any]] = {}
+
+
+class McpOAuthStorage:
+    def __init__(self, connection_id: str):
+        self.connection_id = connection_id
+
+    def _read(self) -> dict[str, Any]:
+        with db_connection() as db:
+            row = db.execute(
+                "SELECT encrypted_oauth_json FROM mcp_connections WHERE id = ?",
+                (self.connection_id,),
+            ).fetchone()
+        if row is None or not row["encrypted_oauth_json"]:
+            return {}
+        payload = json.loads(decrypt_secret(row["encrypted_oauth_json"]))
+        if not isinstance(payload, dict):
+            raise RuntimeError("The saved MCP authorization data is invalid.")
+        return payload
+
+    def _write(self, payload: dict[str, Any]) -> None:
+        encrypted = encrypt_secret(json.dumps(payload, ensure_ascii=False))
+        with db_connection() as db:
+            updated = db.execute(
+                "UPDATE mcp_connections SET encrypted_oauth_json = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (encrypted, self.connection_id),
+            )
+        if updated.rowcount != 1:
+            raise RuntimeError("The MCP connection was removed before its Canva authorization could be saved.")
+
+    async def get_tokens(self) -> Any:
+        payload = self._read().get("tokens")
+        return OAuthToken.model_validate(payload) if payload else None
+
+    async def set_tokens(self, tokens: Any) -> None:
+        payload = self._read()
+        payload["tokens"] = tokens.model_dump(mode="json", exclude_none=True)
+        self._write(payload)
+
+    async def get_client_info(self) -> Any:
+        payload = self._read().get("client_info")
+        return OAuthClientInformationFull.model_validate(payload) if payload else None
+
+    async def set_client_info(self, client_info: Any) -> None:
+        payload = self._read()
+        payload["client_info"] = client_info.model_dump(mode="json", exclude_none=True)
+        self._write(payload)
+
+    def has_canva_client_config(self) -> bool:
+        return self._read().get("canva_client_configured") is True
+
+    def set_canva_client_credentials(self, client_id: str, client_secret: str, callback_uri: str) -> None:
+        client_info = OAuthClientInformationFull.model_validate({
+            "client_id": client_id,
+            "client_secret": client_secret,
+            "token_endpoint_auth_method": "client_secret_basic",
+            "grant_types": ["authorization_code", "refresh_token"],
+            "response_types": ["code"],
+            "redirect_uris": [callback_uri],
+            "application_type": "native",
+            "issuer": CANVA_OAUTH_ISSUER,
+        })
+        payload = self._read()
+        payload["client_info"] = client_info.model_dump(mode="json", exclude_none=True)
+        payload["canva_client_configured"] = True
+        payload.pop("tokens", None)
+        self._write(payload)
+
+    def prepare_canva_client_info(self, callback_uri: str) -> None:
+        payload = self._read()
+        client_data = payload.get("client_info")
+        if not isinstance(client_data, dict):
+            raise RuntimeError("The saved Canva app credentials are incomplete. Save the Client ID and Secret again.")
+        client_info = OAuthClientInformationFull.model_validate(client_data)
+        if not client_info.client_secret:
+            raise RuntimeError("The saved Canva app secret is missing. Save the Client ID and Secret again.")
+        if client_info.issuer != CANVA_OAUTH_ISSUER:
+            payload.pop("tokens", None)
+        client_info = OAuthClientInformationFull.model_validate({
+            **client_info.model_dump(mode="json", exclude_none=True),
+            "issuer": CANVA_OAUTH_ISSUER,
+            "redirect_uris": [callback_uri],
+            "token_endpoint_auth_method": "client_secret_basic",
+        })
+        payload["client_info"] = client_info.model_dump(mode="json", exclude_none=True)
+        payload["canva_client_configured"] = True
+        self._write(payload)
+
+
+def mcp_canva_callback_uri() -> str:
+    return f"http://127.0.0.1:{API_PORT}/api/mcp/oauth/callback"
+
+
+@asynccontextmanager
+async def mcp_oauth_provider(row: Any, request: Request):
+    endpoint = str(row["endpoint"]).rstrip("/")
+    if row["transport"] != "http" or not is_canva_mcp_endpoint(endpoint):
+        yield None
+        return
+    if OAuthClientProvider is None or OAuthClientMetadata is None:
+        raise RuntimeError("Canva account linking requires the MCP SDK in the local backend.")
+    if os.getenv("VERCEL") == "1" or ENVIRONMENT == "production":
+        raise RuntimeError("Canva OAuth linking is available only in the local desktop app.")
+
+    request_host = (request.url.hostname or "").lower()
+    try:
+        local_request = request_host == "localhost" or ipaddress.ip_address(request_host).is_loopback
+    except ValueError:
+        local_request = False
+    if not local_request:
+        raise RuntimeError("Canva account linking requires the local TaskFlow backend.")
+
+    connection_id = str(row["id"])
+    if MCP_OAUTH_CALLBACKS:
+        raise RuntimeError("A Canva authorization is already in progress. Finish it before starting another connection.")
+    storage = McpOAuthStorage(connection_id)
+    if not storage.has_canva_client_config():
+        raise RuntimeError(
+            "Canva requires an app from the Canva Developer Portal. Save its Client ID and Client Secret "
+            "in TaskFlow, and register the displayed callback URL in that app before connecting."
+        )
+    callback_uri = mcp_canva_callback_uri()
+    storage.prepare_canva_client_info(callback_uri)
+    callback = asyncio.get_running_loop().create_future()
+    completion = asyncio.get_running_loop().create_future()
+    oauth_session: dict[str, Any] = {
+        "callback": callback,
+        "completion": completion,
+        "authorization_url": None,
+    }
+    MCP_OAUTH_CALLBACKS[connection_id] = oauth_session
+    async def open_authorization(authorization_url: str) -> None:
+        parsed = urlparse(authorization_url)
+        hostname = (parsed.hostname or "").lower()
+        if (
+            parsed.scheme != "https"
+            or not hostname
+            or not (hostname == "canva.com" or hostname.endswith(".canva.com"))
+            or parsed.username
+            or parsed.password
+        ):
+            raise MCPConnectionError("Canva returned an invalid authorization URL.")
+        oauth_session["authorization_url"] = authorization_url
+
+    async def receive_authorization() -> Any:
+        try:
+            return await asyncio.wait_for(asyncio.shield(callback), timeout=300)
+        except TimeoutError as exc:
+            raise MCPConnectionError("Timed out waiting for Canva authorization. Retry the connection test.") from exc
+
+    try:
+        metadata = OAuthClientMetadata(
+            client_name="AI TaskFlow",
+            redirect_uris=[callback_uri],
+            application_type="native",
+            token_endpoint_auth_method="client_secret_basic",
+        )
+        yield OAuthClientProvider(
+            server_url=CANVA_MCP_ENDPOINT,
+            client_metadata=metadata,
+            storage=storage,
+            redirect_handler=open_authorization,
+            callback_handler=receive_authorization,
+        )
+    finally:
+        if MCP_OAUTH_CALLBACKS.get(connection_id) is oauth_session:
+            MCP_OAUTH_CALLBACKS.pop(connection_id, None)
+        if not callback.done():
+            callback.cancel()
+        if not completion.done():
+            completion.set_result({"ok": False})
+
+
 def public_mcp_connection(row: Any) -> dict[str, Any]:
+    oauth_payload = (
+        json.loads(decrypt_secret(row["encrypted_oauth_json"]))
+        if row["encrypted_oauth_json"] else {}
+    )
+    endpoint = row["endpoint"]
+    if row["transport"] == "http" and is_canva_mcp_endpoint(endpoint):
+        endpoint = CANVA_MCP_ENDPOINT
     return {
         "id": row["id"],
         "name": row["name"],
         "transport": row["transport"],
-        "endpoint": row["endpoint"],
+        "endpoint": endpoint,
         "command": row["command"],
         "argument_count": len(
             json.loads(decrypt_secret(row["encrypted_args_json"]))
             if row["encrypted_args_json"] else json.loads(row["args_json"])
         ),
         "enabled": bool(row["enabled"]),
-        "has_auth": bool(row["encrypted_headers_json"] or row["encrypted_env_json"]),
+        "has_auth": bool(
+            row["encrypted_headers_json"] or row["encrypted_env_json"] or row["encrypted_oauth_json"]
+        ),
+        "canva_client_configured": oauth_payload.get("canva_client_configured") is True,
         "tool_count": len(json.loads(row["tools_json"])),
         "tools": json.loads(row["tools_json"]),
         "created_at": str(row["created_at"]),
@@ -1854,7 +2111,18 @@ async def require_user_session_for_multi_user_api(request: Request, call_next):
         if settings["local_only"]:
             if not request_is_loopback(request):
                 return JSONResponse(status_code=403, content={"detail": "This service is limited to this device."})
-        if path not in PUBLIC_AUTH_PATHS and path not in PUBLIC_API_PATHS and settings["multi_user_enabled"]:
+        oauth_callback_match = path == "/api/mcp/oauth/callback"
+        is_active_local_oauth_callback = bool(
+            request.method == "GET"
+            and oauth_callback_match
+            and request_is_loopback(request)
+        )
+        if (
+            path not in PUBLIC_AUTH_PATHS
+            and path not in PUBLIC_API_PATHS
+            and not is_active_local_oauth_callback
+            and settings["multi_user_enabled"]
+        ):
             user = session_user(bearer_token(request.headers.get("authorization")))
             if user is None:
                 return JSONResponse(status_code=401, content={"detail": "A valid user session is required."})
@@ -5293,6 +5561,34 @@ async def set_mcp_connection_enabled(
     return public_mcp_connection(updated)
 
 
+@app.put("/api/mcp/connections/{connection_id}/canva-credentials", dependencies=[Depends(require_api_token)])
+async def set_mcp_canva_credentials(
+    connection_id: str,
+    payload: McpCanvaCredentials,
+    request: Request,
+    principal: dict[str, Any] | None = Depends(require_api_token),
+):
+    row = get_mcp_connection(connection_id, principal)
+    if row["transport"] != "http" or not is_canva_mcp_endpoint(str(row["endpoint"])):
+        raise HTTPException(status_code=422, detail="Canva credentials can only be saved for the Canva MCP connection.")
+    if os.getenv("VERCEL") == "1" or ENVIRONMENT == "production" or not request_is_loopback(request):
+        raise HTTPException(status_code=403, detail="Canva app credentials can only be saved in the local desktop app.")
+    if MCP_OAUTH_CALLBACKS:
+        raise HTTPException(status_code=409, detail="Finish or cancel the current Canva authorization before changing its app credentials.")
+
+    McpOAuthStorage(connection_id).set_canva_client_credentials(
+        payload.client_id,
+        payload.client_secret.get_secret_value(),
+        mcp_canva_callback_uri(),
+    )
+    updated = get_mcp_connection(connection_id, principal)
+    return {
+        "configured": True,
+        "redirect_uri": mcp_canva_callback_uri(),
+        "connection": public_mcp_connection(updated),
+    }
+
+
 @app.delete("/api/mcp/connections/{connection_id}", status_code=204, dependencies=[Depends(require_api_token)])
 async def delete_mcp_connection(
     connection_id: str,
@@ -5304,31 +5600,131 @@ async def delete_mcp_connection(
     return Response(status_code=204)
 
 
+@app.get("/api/mcp/oauth/callback")
+async def complete_mcp_oauth_callback(request: Request):
+    if not request_is_loopback(request):
+        raise HTTPException(status_code=403, detail="The MCP authorization callback is available only on this device.")
+    active_sessions = [
+        session for session in MCP_OAUTH_CALLBACKS.values()
+        if not session["callback"].done()
+    ]
+    if len(active_sessions) > 1:
+        raise HTTPException(status_code=409, detail="More than one MCP authorization is active. Return to TaskFlow and retry.")
+    oauth_session = active_sessions[0] if active_sessions else None
+    callback = oauth_session.get("callback") if oauth_session else None
+    if callback is None or callback.done():
+        raise HTTPException(status_code=409, detail="No active MCP authorization is waiting for this callback.")
+
+    query = request.query_params
+    code = query.get("code", "")
+    state = query.get("state", "")
+    issuer = query.get("iss")
+    oauth_error = query.get("error")
+    if oauth_error:
+        callback.set_exception(MCPConnectionError("Canva authorization was not approved."))
+        return Response(
+            "<!doctype html><title>Canva authorization</title><p>Authorization was not completed. Return to TaskFlow.</p>",
+            status_code=400,
+            media_type="text/html",
+            headers={"Cache-Control": "no-store"},
+        )
+    if not code or not state or len(code) > 4096 or len(state) > 512 or (issuer and len(issuer) > 2000):
+        raise HTTPException(status_code=400, detail="The MCP authorization callback is missing required values.")
+    if AuthorizationCodeResult is None:
+        raise HTTPException(status_code=503, detail="The MCP SDK is unavailable.")
+
+    callback.set_result(AuthorizationCodeResult(code=code, state=state, iss=issuer))
+    completion = oauth_session.get("completion")
+    if completion is None:
+        raise HTTPException(status_code=500, detail="The MCP authorization flow could not be completed.")
+    try:
+        outcome = await asyncio.wait_for(asyncio.shield(completion), timeout=120)
+    except TimeoutError:
+        return Response(
+            "<!doctype html><meta charset=utf-8><title>Canva authorization</title>"
+            "<p>Canva approval was received. TaskFlow is still finishing the connection; return to TaskFlow to check its status.</p>",
+            status_code=504,
+            media_type="text/html",
+            headers={"Cache-Control": "no-store"},
+        )
+    if not outcome.get("ok"):
+        detail = escape(str(outcome.get("error") or "TaskFlow could not finish loading Canva tools."))
+        return Response(
+            "<!doctype html><meta charset=utf-8><title>Canva authorization</title>"
+            f"<p>Canva approval was received, but TaskFlow could not finish: {detail}</p>"
+            "<p>Return to TaskFlow and retry the Canva connection.</p>",
+            status_code=502,
+            media_type="text/html",
+            headers={"Cache-Control": "no-store"},
+        )
+    return Response(
+        "<!doctype html><meta charset=utf-8><title>Canva authorization</title>"
+        "<p>Canva is connected and its tools are ready. You can return to TaskFlow.</p>",
+        media_type="text/html",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.get("/api/mcp/connections/{connection_id}/oauth-status", dependencies=[Depends(require_api_token)])
+async def get_mcp_oauth_status(
+    connection_id: str,
+    principal: dict[str, Any] | None = Depends(require_api_token),
+):
+    get_mcp_connection(connection_id, principal)
+    oauth_session = MCP_OAUTH_CALLBACKS.get(connection_id)
+    return {
+        "waiting": oauth_session is not None,
+        "authorization_url": oauth_session.get("authorization_url") if oauth_session else None,
+    }
+
+
 @app.post("/api/mcp/connections/{connection_id}/test", dependencies=[Depends(require_api_token)])
 async def test_mcp_connection(
     connection_id: str,
     payload: McpTestApproval,
+    request: Request,
     principal: dict[str, Any] | None = Depends(require_api_token),
 ):
     if not payload.confirmed:
         raise HTTPException(status_code=428, detail="Confirm before starting or connecting to an MCP server.")
     row = get_mcp_connection(connection_id, principal)
+    oauth_session = None
     try:
-        async with connect_mcp(mcp_connection_config(row)) as client:
-            tools = [public_tool(tool) for tool in (await client.list_tools()).tools[:100]]
-            server_info = client.server_info
+        async with mcp_oauth_provider(row, request) as auth_provider:
+            oauth_session = MCP_OAUTH_CALLBACKS.get(connection_id)
+            try:
+                async with connect_mcp(mcp_connection_config(row), auth_provider=auth_provider) as client:
+                    tools = [public_tool(tool) for tool in (await client.list_tools()).tools[:100]]
+                    server_info = client.server_info
+            except Exception as exc:
+                if oauth_session and not oauth_session["completion"].done():
+                    oauth_session["completion"].set_result(
+                        {"ok": False, "error": mcp_oauth_failure_detail(exc)}
+                    )
+                raise
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if oauth_session and not oauth_session["completion"].done():
+            oauth_session["completion"].set_result({"ok": False, "error": mcp_oauth_failure_detail(exc)})
+        detail = mcp_oauth_failure_detail(exc) if oauth_session else str(exc)
+        raise HTTPException(status_code=422, detail=detail) from exc
     except RuntimeError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+        if oauth_session and not oauth_session["completion"].done():
+            oauth_session["completion"].set_result({"ok": False, "error": mcp_oauth_failure_detail(exc)})
+        detail = mcp_oauth_failure_detail(exc) if oauth_session else str(exc)
+        raise HTTPException(status_code=503, detail=detail) from exc
     except MCPConnectionError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+        if oauth_session and not oauth_session["completion"].done():
+            oauth_session["completion"].set_result({"ok": False, "error": mcp_oauth_failure_detail(exc)})
+        detail = mcp_oauth_failure_detail(exc) if oauth_session else str(exc)
+        raise HTTPException(status_code=502, detail=detail) from exc
     tools_json = json.dumps(tools, ensure_ascii=False)
     with db_connection() as db:
         db.execute(
             "UPDATE mcp_connections SET tools_json = ?, enabled = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
             (tools_json, connection_id),
         )
+    if oauth_session and not oauth_session["completion"].done():
+        oauth_session["completion"].set_result({"ok": True})
     return {
         "ok": True,
         "server_name": server_info.name if server_info else row["name"],
@@ -5338,24 +5734,49 @@ async def test_mcp_connection(
 
 
 @app.get("/api/mcp/tools", dependencies=[Depends(require_api_token)])
-async def list_enabled_mcp_tools(principal: dict[str, Any] | None = Depends(require_api_token)):
+async def list_enabled_mcp_tools(
+    server_ids: list[str] = Query(default=[]),
+    full: bool = False,
+    principal: dict[str, Any] | None = Depends(require_api_token),
+):
+    if len(server_ids) > 20 or any(not server_id or len(server_id) > 100 for server_id in server_ids):
+        raise HTTPException(status_code=422, detail="Select no more than 20 valid MCP connections.")
     scope, values = mcp_scope(principal)
+    selected_scope = ""
+    selected_values: tuple[Any, ...] = ()
+    if server_ids:
+        selected_values = tuple(dict.fromkeys(server_ids))
+        selected_scope = " AND id IN (" + ",".join("?" for _ in selected_values) + ")"
     with db_connection() as db:
         rows = db.execute(
-            f"SELECT id, name, transport, tools_json FROM mcp_connections WHERE {scope} AND enabled = 1",
-            values,
+            f"SELECT id, name, transport, tools_json FROM mcp_connections WHERE {scope} AND enabled = 1{selected_scope}",
+            (*values, *selected_values),
         ).fetchall()
     connections: list[dict[str, Any]] = []
     for row in rows:
         connection = {"server_id": row["id"], "server_name": row["name"], "transport": row["transport"], "tools": []}
         for tool in json.loads(row["tools_json"]):
             connection["tools"].append(tool)
-            if len(json.dumps(connections + [connection], ensure_ascii=False)) > 4_000:
+            serialized_size = len(json.dumps(
+                connections + [connection],
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ).encode("utf-8"))
+            if (server_ids or full) and serialized_size > MAX_MCP_TOOL_CATALOG_BYTES:
+                raise HTTPException(
+                    status_code=413,
+                    detail="Selected MCP tool metadata exceeds 256 KB. Reduce the selected servers or their tool descriptions.",
+                )
+            if not server_ids and not full and serialized_size > 4 * 1024:
                 connection["tools"].pop()
                 break
         if connection["tools"]:
             connections.append(connection)
-        if len(json.dumps(connections, ensure_ascii=False)) > 4_000:
+        if not server_ids and not full and len(json.dumps(
+            connections,
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ).encode("utf-8")) > 4 * 1024:
             break
     return {"connections": connections}
 
@@ -5364,6 +5785,7 @@ async def list_enabled_mcp_tools(principal: dict[str, Any] | None = Depends(requ
 async def call_mcp_tool(
     connection_id: str,
     payload: McpToolCall,
+    request: Request,
     principal: dict[str, Any] | None = Depends(require_api_token),
 ):
     if not payload.confirmed:
@@ -5375,8 +5797,9 @@ async def call_mcp_tool(
     if not any(tool.get("name") == payload.tool_name for tool in known_tools):
         raise HTTPException(status_code=404, detail="The requested tool is not in the tested MCP tool list.")
     try:
-        async with connect_mcp(mcp_connection_config(row)) as client:
-            result = await client.call_tool(payload.tool_name, payload.arguments)
+        async with mcp_oauth_provider(row, request) as auth_provider:
+            async with connect_mcp(mcp_connection_config(row), auth_provider=auth_provider) as client:
+                result = await client.call_tool(payload.tool_name, payload.arguments)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except RuntimeError as exc:

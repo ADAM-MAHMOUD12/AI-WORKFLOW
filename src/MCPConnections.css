@@ -315,6 +315,55 @@
   margin-top: 12px;
 }
 
+.mcp-canva-setup {
+  display: grid;
+  gap: 12px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid rgb(255 255 255 / 9%);
+}
+
+.mcp-canva-setup > summary {
+  color: var(--muted-light);
+  cursor: pointer;
+  font-size: 0.86rem;
+  font-weight: 650;
+}
+
+.mcp-canva-setup > p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.82rem;
+  line-height: 1.65;
+}
+
+.mcp-canva-setup > p a {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #a5d7c1;
+}
+
+.mcp-canva-setup > label {
+  display: grid;
+  gap: 7px;
+  color: var(--muted-light);
+  font-size: 0.82rem;
+  font-weight: 650;
+}
+
+.mcp-canva-setup > label code {
+  overflow-wrap: anywhere;
+  padding: 9px 10px;
+  color: var(--text);
+  border: 1px solid rgb(255 255 255 / 10%);
+  border-radius: 9px;
+  background: rgb(0 0 0 / 18%);
+  font-family: "Cascadia Code", Consolas, monospace;
+  font-size: 0.76rem;
+  font-weight: 400;
+}
+
 .mcp-toggle {
   display: inline-flex;
   align-items: center;

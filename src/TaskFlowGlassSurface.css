@@ -353,48 +353,6 @@
   font-size: 11px;
 }
 
-.taskflow-dashboard[data-page="AI Chat"] .ai-chat-input-highlight {
-  position: absolute;
-  z-index: 0;
-  inset: 0;
-  display: none;
-  padding: 13px 16px;
-  overflow: hidden;
-  color: #f6f4fb;
-  font: inherit;
-  font-size: 13px;
-  line-height: 1.7;
-  white-space: pre-wrap;
-  overflow-wrap: break-word;
-  pointer-events: none;
-}
-
-.taskflow-dashboard[data-page="AI Chat"] .ai-chat-input-wrap.has-active-skill .ai-chat-input-highlight {
-  display: block;
-}
-
-.taskflow-dashboard[data-page="AI Chat"] .ai-chat-input-wrap.has-active-skill textarea {
-  z-index: 1;
-  color: transparent;
-  -webkit-text-fill-color: transparent;
-  caret-color: #f5efff;
-  background: transparent;
-}
-
-.taskflow-dashboard[data-page="AI Chat"] .ai-chat-skill-token {
-  padding: 0 0.28em;
-  border: 1px solid color-mix(in srgb, var(--skill-accent) 55%, transparent);
-  border-radius: 0.38em;
-  color: color-mix(in srgb, var(--skill-accent) 40%, white);
-  background: linear-gradient(
-    135deg,
-    color-mix(in srgb, var(--skill-accent) 23%, transparent),
-    color-mix(in srgb, var(--skill-accent) 11%, rgb(255 255 255 / 5%))
-  );
-  box-shadow: inset 0 1px rgb(255 255 255 / 14%), 0 0 14px color-mix(in srgb, var(--skill-accent) 19%, transparent);
-  backdrop-filter: blur(var(--glass-blur, 5px)) saturate(var(--glass-saturation, 120%));
-}
-
 .taskflow-dashboard[data-page="AI Chat"] .ai-chat-file-input {
   display: none;
 }

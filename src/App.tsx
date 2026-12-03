@@ -73,6 +73,7 @@ import "./TaskFlowDashboardLayout.css";
 import "./TaskFlowVisualTheme.css";
 import "./TaskFlowGlassSurface.css";
 import "./TaskFlowChatInspiredTheme.css";
+import "./TaskFlowUnifiedBlackTheme.css";
 
 type ProjectType = "عام" | "برمجي" | "تصميم" | "تخطيط" | "محتوى" | "تحليل";
 type Project = {
@@ -1144,6 +1145,8 @@ function WorkspaceApp() {
         onApplyFlowchart={applyAIFlowchart}
         onApplyMarkdown={(value) => { setMarkdown(value); setPage("Markdown"); }}
         onExecuteActions={executeAIAppActions}
+        onOpenSkills={() => setPage("Skills")}
+        onOpenMcp={() => setPage("MCP Connections")}
         appControlContext={appControlContext}
         defaultMode={preferences.defaultChatMode}
         projectContext={`المشاريع: ${projects.map((project) => `${project.name} (${project.description})`).join("، ")}\nالمهام: ${tasks.map((task) => `${task.done ? "منجزة" : "مفتوحة"}: ${task.title} [${task.project}]`).join("؛ ")}`}
@@ -1213,32 +1216,37 @@ function WorkspaceApp() {
             </div>
           </div>
 
-          <form className="settings-card profile-settings" onSubmit={(event) => { event.preventDefault(); setProfileNotice(t("تم حفظ بيانات الملف الشخصي على هذا الجهاز.")); }}>
-            <h3>{t("الملف الشخصي")}</h3>
-            <p>{t("تُحفظ هذه البيانات في قاعدة البيانات المحلية ولا تُرسل إلى مزوّد الذكاء الاصطناعي.")}</p>
-            <div className="settings-fields">
-              <label><span>{t("الاسم المعروض")}</span><input value={profile.name} onChange={(event) => { setProfile({ ...profile, name: event.target.value }); setProfileNotice(""); }} maxLength={60} required /></label>
-              <label><span>{t("البريد الإلكتروني")}</span><input value={profile.email} onChange={(event) => { setProfile({ ...profile, email: event.target.value }); setProfileNotice(""); }} type="email" maxLength={120} placeholder="name@example.com" /></label>
+          <div className="settings-overview-grid">
+            <form className="settings-card profile-settings" onSubmit={(event) => { event.preventDefault(); setProfileNotice(t("تم حفظ بيانات الملف الشخصي على هذا الجهاز.")); }}>
+              <h3>{t("الملف الشخصي")}</h3>
+              <p>{t("تُحفظ هذه البيانات في قاعدة البيانات المحلية ولا تُرسل إلى مزوّد الذكاء الاصطناعي.")}</p>
+              <div className="settings-fields">
+                <label><span>{t("الاسم المعروض")}</span><input value={profile.name} onChange={(event) => { setProfile({ ...profile, name: event.target.value }); setProfileNotice(""); }} maxLength={60} required /></label>
+                <label><span>{t("البريد الإلكتروني")}</span><input value={profile.email} onChange={(event) => { setProfile({ ...profile, email: event.target.value }); setProfileNotice(""); }} type="email" maxLength={120} placeholder="name@example.com" /></label>
+              </div>
+              <div className="settings-card-footer"><span role="status">{profileNotice}</span><button className="primary-button" type="submit">{t("حفظ الملف الشخصي")}</button></div>
+            </form>
+
+            <div className="settings-card settings-preferences">
+              <h3>{t("تجربة الاستخدام")}</h3>
+              <label className="settings-toggle"><span><strong>{t("واجهة مضغوطة")}</strong><small>{t("تقليل المسافات حول الأقسام لعرض محتوى أكثر.")}</small></span><input type="checkbox" checked={preferences.compactMode} onChange={(event) => setPreferences({ ...preferences, compactMode: event.target.checked })} /></label>
+              <label className="settings-fields"><span>{t("النمط الافتراضي لمحادثة AI")}</span><select value={preferences.defaultChatMode} onChange={(event) => setPreferences({ ...preferences, defaultChatMode: event.target.value as WorkspacePreferences["defaultChatMode"] })}><option value="auto">{t("تلقائي")}</option><option value="chat">{t("محادثة عادية")}</option></select></label>
+              <label className="settings-fields"><span>{t("لغة الواجهة")}</span><select value={language} onChange={(event) => saveLanguage(event.target.value === "en" ? "en" : "ar")}><option value="ar">العربية</option><option value="en">English</option></select></label>
             </div>
-            <div className="settings-card-footer"><span role="status">{profileNotice}</span><button className="primary-button" type="submit">{t("حفظ الملف الشخصي")}</button></div>
-          </form>
 
-          <div className="settings-card">
-            <h3>{t("تجربة الاستخدام")}</h3>
-            <label className="settings-toggle"><span><strong>{t("واجهة مضغوطة")}</strong><small>{t("تقليل المسافات حول الأقسام لعرض محتوى أكثر.")}</small></span><input type="checkbox" checked={preferences.compactMode} onChange={(event) => setPreferences({ ...preferences, compactMode: event.target.checked })} /></label>
-            <label className="settings-fields"><span>{t("النمط الافتراضي لمحادثة AI")}</span><select value={preferences.defaultChatMode} onChange={(event) => setPreferences({ ...preferences, defaultChatMode: event.target.value as WorkspacePreferences["defaultChatMode"] })}><option value="auto">{t("تلقائي")}</option><option value="chat">{t("محادثة عادية")}</option></select></label>
-            <label className="settings-fields"><span>{t("لغة الواجهة")}</span><select value={language} onChange={(event) => saveLanguage(event.target.value === "en" ? "en" : "ar")}><option value="ar">العربية</option><option value="en">English</option></select></label>
+            <div className="settings-card settings-data">
+              <h3>{t("البيانات والاتصالات")}</h3>
+              <p>{t("تُحفظ المهام والمشروعات والمستندات والإعدادات في قاعدة البيانات المحلية. مفاتيح مزوّدي AI محفوظة مشفّرة في قاعدة بيانات الباكيند.")}</p>
+              <button className="secondary-button" onClick={() => setPage("AI Providers")}><BrainCircuit size={16} /> {t("إدارة مزوّدي AI")}</button>
+            </div>
           </div>
 
-          <div className="settings-card">
-            <h3>{t("البيانات والاتصالات")}</h3>
-            <p>{t("تُحفظ المهام والمشروعات والمستندات والإعدادات في قاعدة البيانات المحلية. مفاتيح مزوّدي AI محفوظة مشفّرة في قاعدة بيانات الباكيند.")}</p>
-            <button className="secondary-button" onClick={() => setPage("AI Providers")}><BrainCircuit size={16} /> {t("إدارة مزوّدي AI")}</button>
+          <div className="settings-account-grid">
+            {user && <GitHubAccountSettings />}
+            {user && <TelegramBotSettings />}
+            {user && <AccountSecuritySettings />}
+            {user?.role === "admin" && <ServerAccessSettings />}
           </div>
-          {user && <GitHubAccountSettings />}
-          {user && <TelegramBotSettings />}
-          {user && <AccountSecuritySettings />}
-          {user?.role === "admin" && <ServerAccessSettings />}
         </>
       );
     }

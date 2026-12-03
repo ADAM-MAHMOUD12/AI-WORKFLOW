@@ -216,8 +216,16 @@ echo Restarting services from this TaskFlow installation to avoid stale API vers
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\stop-taskflow-services.ps1"
 if errorlevel 1 goto :service_restart_error
 set "TASKFLOW_RUNTIME_CONFIG=%TEMP%\AI-TaskFlow-ports-%RANDOM%-%RANDOM%.txt"
-"%TASKFLOW_PYTHON%" "scripts\runtime-config.py" discover > "%TASKFLOW_RUNTIME_CONFIG%"
-if errorlevel 1 goto :port_error
+set "TASKFLOW_HOST=127.0.0.1"
+if "%LOCAL_ONLY%"=="0" set "TASKFLOW_HOST=0.0.0.0"
+if "%LOCAL_ONLY%"=="1" set "TASKFLOW_LAN_IP=127.0.0.1"
+set "OPENFILM_HOST=%TASKFLOW_HOST%"
+set "OPENFILM_NO_UPDATE_CHECK=1"
+"%TASKFLOW_PYTHON%" "scripts\runtime-config.py" start-backend --host %TASKFLOW_HOST% > "%TASKFLOW_RUNTIME_CONFIG%"
+if errorlevel 1 (
+  del /q "%TASKFLOW_RUNTIME_CONFIG%" >nul 2>nul
+  goto :backend_start_error
+)
 for /f "usebackq tokens=1-5 delims=|" %%A in ("%TASKFLOW_RUNTIME_CONFIG%") do (
   set "TASKFLOW_API_PORT=%%A"
   set "TASKFLOW_FRONTEND_PORT=%%B"
@@ -226,15 +234,11 @@ for /f "usebackq tokens=1-5 delims=|" %%A in ("%TASKFLOW_RUNTIME_CONFIG%") do (
   set "TASKFLOW_LAN_IP=%%E"
 )
 del /q "%TASKFLOW_RUNTIME_CONFIG%" >nul 2>nul
-if not defined TASKFLOW_API_PORT goto :port_error
-"%TASKFLOW_PYTHON%" "scripts\runtime-config.py" write %TASKFLOW_API_PORT% %TASKFLOW_FRONTEND_PORT% %TASKFLOW_3D_PORT% %TASKFLOW_2D_PORT%
-if errorlevel 1 goto :port_error
+if not defined TASKFLOW_API_PORT goto :backend_start_error
 
-set "TASKFLOW_HOST=127.0.0.1"
 set "TASKFLOW_API_PORT=%TASKFLOW_API_PORT%"
 set "TASKFLOW_URL=http://127.0.0.1:%TASKFLOW_FRONTEND_PORT%"
 if "%LOCAL_ONLY%"=="0" (
-  set "TASKFLOW_HOST=0.0.0.0"
   if defined TASKFLOW_LAN_IP set "TASKFLOW_URL=http://%TASKFLOW_LAN_IP%:%TASKFLOW_FRONTEND_PORT%"
 )
 if "%LOCAL_ONLY%"=="1" set "TASKFLOW_LAN_IP=127.0.0.1"
@@ -252,15 +256,10 @@ echo Keep the service windows open while using AI TaskFlow. Closing this launche
 echo Warning: programming terminal commands run with Administrator privileges and still require confirmation.
 echo.
 
-set "OPENFILM_HOST=%TASKFLOW_HOST%"
-set "OPENFILM_ADVERTISED_HOST=%TASKFLOW_LAN_IP%"
-set "OPENFILM_NO_UPDATE_CHECK=1"
-start "AI TaskFlow - Backend" /D "%~dp0backend" "%TASKFLOW_PYTHON%" -X utf8 -m uvicorn main:app --host %TASKFLOW_HOST% --port %TASKFLOW_API_PORT%
-
 echo Waiting for the backend to become ready...
 set "BACKEND_READY="
 for /L %%I in (1,1,30) do (
-  "%TASKFLOW_PYTHON%" -c "import json,urllib.request; base='http://127.0.0.1:%TASKFLOW_API_PORT%'; status=json.load(urllib.request.urlopen(base+'/api/auth/status',timeout=2)); spec=json.load(urllib.request.urlopen(base+'/openapi.json',timeout=2)); paths=spec.get('paths',{}); actions=spec['components']['schemas']['MicrocontrollerActionRequest']['properties']['action']['enum']; assert 'account_count' in status and '/api/skills/library/search' in paths and '/api/programming/launch-vscode/{project_id}' in paths and '/api/microcontrollers/run' in paths and '/api/mcp/connections' in paths and '/api/mcp/tools' in paths and '/api/mcp/registry' in paths and 'set-install-location' in actions and 'check-platform' in actions" >nul 2>nul
+  "%TASKFLOW_PYTHON%" -c "import httpx,json,urllib.request; base='http://127.0.0.1:%TASKFLOW_API_PORT%'; status=json.load(urllib.request.urlopen(base+'/api/auth/status',timeout=2)); spec=json.load(urllib.request.urlopen(base+'/openapi.json',timeout=2)); paths=spec.get('paths',{}); actions=spec['components']['schemas']['MicrocontrollerActionRequest']['properties']['action']['enum']; assert 'account_count' in status and '/api/skills/library/search' in paths and '/api/programming/launch-vscode/{project_id}' in paths and '/api/microcontrollers/run' in paths and '/api/mcp/connections' in paths and '/api/mcp/tools' in paths and '/api/mcp/registry' in paths and '/api/mcp/connections/{connection_id}/oauth-status' in paths and '/api/mcp/connections/{connection_id}/canva-credentials' in paths and '/api/mcp/oauth/callback' in paths and httpx.get(base+'/api/mcp/oauth/callback',timeout=2).status_code==409 and 'set-install-location' in actions and 'check-platform' in actions" >nul 2>nul
   if not errorlevel 1 set "BACKEND_READY=1"
   if defined BACKEND_READY goto :backend_ready
   timeout /t 1 /nobreak >nul
@@ -292,9 +291,11 @@ if "%ENGINE_2D%"=="1" (
   ) else goto :opencalque_error
 ) else echo OpenCalque 2D engine is disabled in settings.
 
-start "AI TaskFlow - Frontend" /D "%~dp0" "%ComSpec%" /d /s /c ""%TASKFLOW_NODE%" "%~dp0node_modules\vite\bin\vite.js" preview --host %TASKFLOW_HOST% --port %TASKFLOW_FRONTEND_PORT%"
+start "AI TaskFlow - Frontend" /D "%~dp0" "%TASKFLOW_PYTHON%" -X utf8 "%~dp0scripts\serve-spa.py" "%~dp0dist" %TASKFLOW_HOST% %TASKFLOW_FRONTEND_PORT% --api-port %TASKFLOW_API_PORT% --engine3d-port %TASKFLOW_3D_PORT% --engine2d-port %TASKFLOW_2D_PORT%
 echo Waiting for the AI TaskFlow page...
 "%TASKFLOW_PYTHON%" "scripts\wait-for-http.py" "http://127.0.0.1:%TASKFLOW_FRONTEND_PORT%/" --timeout 45
+if errorlevel 1 goto :frontend_start_error
+"%TASKFLOW_PYTHON%" "scripts\check-taskflow-runtime.py" "http://127.0.0.1:%TASKFLOW_FRONTEND_PORT%/" %TASKFLOW_API_PORT% %TASKFLOW_FRONTEND_PORT%
 if errorlevel 1 goto :frontend_start_error
 
 echo.
@@ -340,6 +341,7 @@ exit /b 1
 
 :backend_start_error
 echo The backend did not become ready within 30 seconds.
+echo Make sure no older TaskFlow backend is still using API port %TASKFLOW_API_PORT%.
 echo Check the "AI TaskFlow - Backend" window for the startup error.
 echo Confirm that API port %TASKFLOW_API_PORT% is available, then run start-all.bat again.
 pause
@@ -401,7 +403,7 @@ pause
 exit /b 1
 
 :frontend_start_error
-echo The AI TaskFlow page did not become ready. Check the frontend service window.
+echo The AI TaskFlow page failed its readiness or backend identity check. Check the frontend service window.
 pause
 exit /b 1
 

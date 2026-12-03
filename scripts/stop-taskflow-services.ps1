@@ -3,14 +3,18 @@ $ErrorActionPreference = "Stop"
 $root = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot "..")).TrimEnd("\")
 $backendPython = Join-Path $root "backend\.venv\Scripts\python.exe"
 $viteEntry = Join-Path $root "node_modules\vite\bin\vite.js"
+$spaServer = Join-Path $root "scripts\serve-spa.py"
+$distDirectory = Join-Path $root "dist"
 $processes = @(Get-CimInstance Win32_Process)
 $matched = @($processes | Where-Object {
     ($_.ExecutablePath -and
         [string]::Equals($_.ExecutablePath, $backendPython, [System.StringComparison]::OrdinalIgnoreCase) -and
         $_.CommandLine -match "-m\s+uvicorn\s+main:app") -or
     ($_.CommandLine -and
-        $_.CommandLine.IndexOf($viteEntry, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 -and
-        $_.CommandLine -match "vite\.js.+\bpreview\b")
+        (($_.CommandLine.IndexOf($viteEntry, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 -and
+            $_.CommandLine -match "vite\.js.+\bpreview\b") -or
+         ($_.CommandLine.IndexOf($spaServer, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 -and
+            $_.CommandLine.IndexOf($distDirectory, [System.StringComparison]::OrdinalIgnoreCase) -ge 0)))
 })
 
 $targetIds = [System.Collections.Generic.HashSet[int]]::new()

@@ -203,6 +203,7 @@ def initialize_database() -> None:
                     encrypted_args_json TEXT NOT NULL DEFAULT '',
                     encrypted_headers_json TEXT NOT NULL DEFAULT '',
                     encrypted_env_json TEXT NOT NULL DEFAULT '',
+                    encrypted_oauth_json TEXT NOT NULL DEFAULT '',
                     tools_json TEXT NOT NULL DEFAULT '[]',
                     enabled SMALLINT NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
                     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -211,6 +212,7 @@ def initialize_database() -> None:
                 """
             )
             db.execute("ALTER TABLE mcp_connections ADD COLUMN IF NOT EXISTS encrypted_args_json TEXT NOT NULL DEFAULT ''")
+            db.execute("ALTER TABLE mcp_connections ADD COLUMN IF NOT EXISTS encrypted_oauth_json TEXT NOT NULL DEFAULT ''")
             db.execute("CREATE INDEX IF NOT EXISTS auth_sessions_user_id ON auth_sessions (user_id)")
             db.execute("CREATE INDEX IF NOT EXISTS mcp_connections_user_id ON mcp_connections (user_id)")
             db.execute("CREATE INDEX IF NOT EXISTS github_oauth_flows_expires_at ON github_oauth_flows (expires_at)")
@@ -381,6 +383,7 @@ def initialize_database() -> None:
                 encrypted_args_json TEXT NOT NULL DEFAULT '',
                 encrypted_headers_json TEXT NOT NULL DEFAULT '',
                 encrypted_env_json TEXT NOT NULL DEFAULT '',
+                encrypted_oauth_json TEXT NOT NULL DEFAULT '',
                 tools_json TEXT NOT NULL DEFAULT '[]',
                 enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -391,6 +394,8 @@ def initialize_database() -> None:
         mcp_columns = {row["name"] for row in db.execute("PRAGMA table_info(mcp_connections)").fetchall()}
         if "encrypted_args_json" not in mcp_columns:
             db.execute("ALTER TABLE mcp_connections ADD COLUMN encrypted_args_json TEXT NOT NULL DEFAULT ''")
+        if "encrypted_oauth_json" not in mcp_columns:
+            db.execute("ALTER TABLE mcp_connections ADD COLUMN encrypted_oauth_json TEXT NOT NULL DEFAULT ''")
         db.execute("CREATE INDEX IF NOT EXISTS auth_sessions_user_id ON auth_sessions (user_id)")
         db.execute("CREATE INDEX IF NOT EXISTS mcp_connections_user_id ON mcp_connections (user_id)")
         db.execute("CREATE INDEX IF NOT EXISTS github_oauth_flows_expires_at ON github_oauth_flows (expires_at)")

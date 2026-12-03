@@ -1037,3 +1037,1109 @@ body {
     transition-duration: 0.01ms !important;
   }
 }
+
+#root .taskflow-dashboard[data-page="AI Chat"] .taskflow-main {
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .taskflow-topbar {
+  position: relative;
+  flex: 0 0 48px;
+  min-height: 48px;
+  padding-inline: 14px;
+  border-bottom: 1px solid #191919;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .taskflow-breadcrumbs,
+#root .taskflow-dashboard[data-page="AI Chat"] .taskflow-topbar-actions,
+#root .taskflow-dashboard[data-page="AI Chat"] .taskflow-app-footer {
+  display: none;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .taskflow-page-content {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  width: 100%;
+  max-width: none;
+  min-height: 0;
+  padding: 0 clamp(12px, 3vw, 36px);
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  width: 100%;
+  min-height: 0;
+  margin: 0 auto;
+  overflow: visible;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-heading {
+  flex: 0 0 44px;
+  min-height: 44px;
+  justify-content: flex-end;
+  padding: 4px 0;
+  border: 0;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-title-icon,
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-heading > div:nth-child(2) {
+  display: none;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-header-actions {
+  gap: 6px;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-history-toggle,
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-new-button {
+  min-height: 34px;
+  padding: 6px 10px;
+  color: #b7b7b7;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: none;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-history-toggle:hover,
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-new-button:hover {
+  color: #f0f0f0;
+  background: #1d1d1d;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-history {
+  display: none;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-messages {
+  flex: 1 1 auto;
+  width: min(100%, 790px);
+  min-height: 0;
+  max-height: none;
+  padding: 20px 10px 24px;
+  gap: 26px;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat[data-empty="true"] .ai-chat-messages {
+  justify-content: center;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-empty {
+  width: 100%;
+  max-width: 760px;
+  margin: auto;
+  padding: 0 0 24px;
+  text-align: center;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-empty h3 {
+  margin: 0;
+  color: #e7e7e7;
+  font-size: clamp(21px, 2.4vw, 27px);
+  font-weight: 500;
+  letter-spacing: -0.035em;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-quick-actions {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 20px;
+  width: min(100%, 790px);
+  margin: 8px auto 15px;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-quick-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 5px 8px;
+  color: #a4a4a4;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-quick-actions button:hover {
+  color: #ededed;
+  background: #1b1b1b;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-quick-actions button svg {
+  color: #777;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-message {
+  max-width: 100%;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-message-avatar,
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-message-meta {
+  display: none;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-message-body {
+  width: 100%;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-message.user {
+  align-self: flex-end;
+  width: fit-content;
+  max-width: min(82%, 620px);
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-message.user .ai-chat-prose {
+  padding: 11px 16px;
+  border: 1px solid #2c2c2c;
+  border-radius: 22px;
+  background: #1d1d1d;
+  line-height: 1.65;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-message.assistant {
+  align-self: stretch;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-message.assistant .ai-chat-prose {
+  color: #dedede;
+  line-height: 1.8;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-compose {
+  position: relative;
+  z-index: 4;
+  display: block;
+  flex: 0 0 auto;
+  width: min(100%, 790px);
+  margin: 0 auto;
+  padding: 0 0 10px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-compose-surface {
+  position: relative;
+  display: grid;
+  gap: 4px;
+  padding: 7px 10px 8px;
+  border: 1px solid #353535;
+  border-radius: 25px;
+  background: #1c1c1c;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 26%);
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-compose-surface:focus-within {
+  border-color: #494949;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-input-wrap {
+  min-height: 38px;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-compose textarea {
+  min-height: 38px;
+  max-height: 190px;
+  padding: 8px 7px;
+  color: #f0f0f0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-compose textarea::placeholder {
+  color: #a4a4a4;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-compose textarea:focus {
+  border: 0;
+  outline: 0;
+  box-shadow: none;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-compose-controls {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 36px;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-compose-tool-buttons,
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-compose-settings {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-composer-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 36px;
+  min-height: 34px;
+  padding: 5px 8px;
+  color: #d3d3d3;
+  border: 0;
+  border-radius: 18px;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-composer-tool:hover:not(:disabled),
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-composer-tool.active {
+  color: #f5f5f5;
+  background: #2a2a2a;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-composer-tool:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-composer-menu {
+  position: absolute;
+  inset-block-end: calc(100% + 10px);
+  inset-inline-start: 0;
+  z-index: 8;
+  display: grid;
+  gap: 2px;
+  width: min(340px, calc(100vw - 32px));
+  max-height: min(62dvh, 460px);
+  padding: 7px;
+  overflow-y: auto;
+  color: #ededed;
+  border: 1px solid #414141;
+  border-radius: 16px;
+  background: #2b2b2b;
+  box-shadow: 0 16px 40px rgb(0 0 0 / 48%);
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-composer-menu > button {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  align-items: center;
+  column-gap: 9px;
+  min-height: 42px;
+  padding: 6px 8px;
+  color: #e6e6e6;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  text-align: start;
+  cursor: pointer;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-composer-menu > button:hover:not(:disabled) {
+  background: #414141;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-composer-menu > button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-composer-menu > button > svg {
+  grid-row: span 2;
+  color: #c3c3c3;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-composer-menu > button > span {
+  min-width: 0;
+  font-size: 12px;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-composer-menu > button > small {
+  color: #aaa;
+  font-size: 10px;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-composer-menu > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px 9px;
+  color: #f2f2f2;
+  font-size: 12px;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-composer-menu > header > span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-composer-menu > header button {
+  display: grid;
+  min-height: 30px;
+  place-items: center;
+  padding: 4px 8px;
+  color: #c7c7c7;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-composer-menu > header button:hover {
+  color: #fff;
+  background: #414141;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-composer-menu .ai-chat-composer-menu-state,
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-composer-menu-hint {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 9px;
+  color: #aaa;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-composer-menu-hint {
+  border-top: 1px solid #414141;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-plugin-menu > button {
+  grid-template-columns: 22px minmax(0, 1fr);
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-plugin-menu > button:disabled,
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-plugin-suggestions > button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-plugin-menu > button:disabled:hover,
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-plugin-suggestions > button:disabled:hover {
+  background: transparent !important;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-plugin-menu > button > span:last-child {
+  display: grid;
+  gap: 2px;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-plugin-menu > button small {
+  color: #a7a7a7;
+  font-size: 10px;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-plugin-check {
+  display: grid;
+  width: 17px;
+  height: 17px;
+  place-items: center;
+  border: 1px solid #666;
+  border-radius: 5px;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-plugin-menu > button[aria-checked="true"] .ai-chat-plugin-check {
+  color: #fff;
+  border-color: #4384f5;
+  background: #2f6feb;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-plugin-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 180px;
+  min-height: 26px;
+  padding: 3px 8px;
+  overflow: hidden;
+  color: #dce8ff;
+  border: 1px solid #354c71;
+  border-radius: 14px;
+  background: #1b2a40;
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-compose-select {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  color: #c8c8c8;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-compose-select select {
+  max-width: 190px;
+  min-height: 31px;
+  padding: 5px 27px 5px 10px;
+  overflow: hidden;
+  color: #c8c8c8;
+  border: 0;
+  border-radius: 15px;
+  background: transparent;
+  font-size: 11px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-compose-select select:hover {
+  background: #292929;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-compose-select svg {
+  position: absolute;
+  inset-inline-end: 8px;
+  pointer-events: none;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-compose-submit {
+  display: grid;
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  color: #fff;
+  border: 0;
+  border-radius: 50%;
+  background: #2f6feb;
+  cursor: pointer;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-compose-submit:hover:not(:disabled) {
+  background: #4384f5;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-compose-submit:disabled {
+  color: #7c7c7c;
+  background: #303030;
+  cursor: not-allowed;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-compose-stop {
+  display: grid;
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  color: #f1f1f1;
+  border: 0;
+  border-radius: 50%;
+  background: #444;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .document-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 4px;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .document-attachments-add {
+  min-height: 27px;
+  padding: 4px 8px;
+  color: #aaa;
+  border: 0;
+  border-radius: 14px;
+  background: transparent;
+  font-size: 10px;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .document-attachments-add:hover:not(:disabled) {
+  color: #eee;
+  background: #292929;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-skill-cloud {
+  position: absolute;
+  inset-block-end: calc(100% + 10px);
+  inset-inline-start: 0;
+  z-index: 7;
+  display: grid;
+  width: min(360px, calc(100vw - 32px));
+  max-height: min(50dvh, 320px);
+  padding: 6px;
+  overflow-y: auto;
+  border: 1px solid #414141;
+  border-radius: 14px;
+  background: #2b2b2b;
+  box-shadow: 0 16px 40px rgb(0 0 0 / 48%);
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-skill-pill,
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-plugin-suggestions > button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 40px;
+  padding: 7px 9px;
+  color: #eee;
+  border: 0;
+  border-radius: 9px;
+  background: transparent !important;
+  text-align: start;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-skill-pill:hover,
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-plugin-suggestions > button:hover {
+  background: #414141 !important;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-skill-pill-label,
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-plugin-suggestions > button > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: #eee;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-skill-pill small,
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-plugin-suggestions > button small {
+  color: #aaa !important;
+  background: transparent !important;
+  font-size: 10px;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-plugin-suggestions > p {
+  margin: 0;
+  padding: 10px;
+  color: #aaa;
+  font-size: 11px;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-active-skills {
+  padding: 2px 6px;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-error,
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-notice {
+  width: min(100%, 790px);
+  margin: 6px auto;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat :is(button, select, textarea):focus-visible {
+  outline: 2px solid #6f9ff5;
+  outline-offset: 2px;
+}
+
+#root .taskflow-dashboard[data-page="Skills"] .skills-center {
+  width: min(100%, 1100px);
+  margin: 0 auto;
+  gap: 24px;
+  color: #e6e6e6;
+}
+
+#root .taskflow-dashboard[data-page="Skills"] .skills-center-heading {
+  align-items: center;
+  padding: 8px 0 20px;
+  border-color: #292929;
+}
+
+#root .taskflow-dashboard[data-page="Skills"] .skills-center-kicker {
+  color: #aaa;
+  font-size: 11px;
+  letter-spacing: 0;
+}
+
+#root .taskflow-dashboard[data-page="Skills"] .skills-center-heading h2 {
+  margin: 8px 0 5px;
+  color: #f2f2f2;
+  font-size: 25px;
+  font-weight: 600;
+}
+
+#root .taskflow-dashboard[data-page="Skills"] .skills-center-heading p,
+#root .taskflow-dashboard[data-page="Skills"] .skills-section-heading p {
+  color: #a0a0a0;
+  font-size: 12px;
+}
+
+#root .taskflow-dashboard[data-page="Skills"] .skills-action-button {
+  color: #e0e0e0;
+  border-color: #3a3a3a;
+  border-radius: 9px;
+  background: #202020;
+  font-size: 11px;
+}
+
+#root .taskflow-dashboard[data-page="Skills"] .skills-action-button:hover:not(:disabled) {
+  border-color: #555;
+  background: #2a2a2a;
+  color: #fff;
+}
+
+#root .taskflow-dashboard[data-page="Skills"] .skills-action-button.primary {
+  color: #fff;
+  border-color: #3978db;
+  background: #2f6feb;
+}
+
+#root .taskflow-dashboard[data-page="Skills"] .skills-section-heading h3 {
+  color: #eee;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+#root .taskflow-dashboard[data-page="Skills"] .skills-library-columns {
+  gap: 14px;
+}
+
+#root .taskflow-dashboard[data-page="Skills"] .skills-library-panel,
+#root .taskflow-dashboard[data-page="Skills"] .skills-library-panel.public {
+  gap: 12px;
+  padding: 16px;
+  border-color: #303030;
+  border-radius: 13px;
+  background: #171717;
+}
+
+#root .taskflow-dashboard[data-page="Skills"] .skills-library-heading h4 {
+  color: #eee;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+#root .taskflow-dashboard[data-page="Skills"] .skills-library-heading small {
+  color: #9c9c9c;
+  font-size: 11px;
+}
+
+#root .taskflow-dashboard[data-page="Skills"] .skills-library-heading > a {
+  min-height: 30px;
+  padding-inline: 9px;
+  color: #c9c9c9;
+  border: 1px solid #363636;
+  border-radius: 8px;
+  background: #202020;
+  font-size: 10px;
+}
+
+#root .taskflow-dashboard[data-page="Skills"] .skills-library-search input,
+#root .taskflow-dashboard[data-page="Skills"] .skills-manual-form input,
+#root .taskflow-dashboard[data-page="Skills"] .skills-manual-form textarea {
+  color: #eee;
+  border-color: #383838;
+  border-radius: 9px;
+  background: #202020;
+  font-size: 12px;
+}
+
+#root .taskflow-dashboard[data-page="Skills"] .skills-library-item {
+  padding: 10px;
+  border-color: #292929;
+  border-radius: 9px;
+  background: #1d1d1d;
+}
+
+#root .taskflow-dashboard[data-page="Skills"] .skills-library-item strong {
+  color: #e8e8e8;
+  font-size: 12px;
+}
+
+#root .taskflow-dashboard[data-page="Skills"] .skills-library-item p {
+  color: #999;
+  font-size: 10px;
+}
+
+#root .taskflow-dashboard[data-page="Skills"] .skills-library-state {
+  color: #a0a0a0;
+  font-size: 11px;
+}
+
+#root .taskflow-dashboard[data-page="Skills"] .skills-preset-list {
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 9px;
+}
+
+#root .taskflow-dashboard[data-page="Skills"] .skills-preset {
+  border-color: #303030;
+  border-radius: 10px;
+  background: #1b1b1b;
+  text-align: start;
+}
+
+#root .taskflow-dashboard[data-page="Skills"] .skills-preset:hover:not(:disabled) {
+  border-color: #535353;
+  background: #232323;
+}
+
+#root .taskflow-dashboard[data-page="Skills"] .skills-card {
+  border-color: #303030;
+  border-radius: 11px;
+  background: #1b1b1b;
+  border-inline-start-width: 1px;
+}
+
+#root .taskflow-dashboard[data-page="Skills"] .skills-card h4,
+#root .taskflow-dashboard[data-page="Skills"] .skills-card strong {
+  color: #e6e6e6;
+}
+
+#root .taskflow-dashboard[data-page="Skills"] .skills-card > p,
+#root .taskflow-dashboard[data-page="Skills"] .skills-card-footer small {
+  color: #a2a2a2;
+}
+
+#root .taskflow-dashboard[data-page="Skills"] .skills-library-panel :is(button, input, textarea, a):focus-visible,
+#root .taskflow-dashboard[data-page="Skills"] .skills-center :is(button, input, textarea, a):focus-visible {
+  outline: 2px solid #74a5ff;
+  outline-offset: 2px;
+}
+
+@media (max-width: 620px) {
+  #root .taskflow-dashboard[data-page="AI Chat"] .taskflow-page-content {
+    padding-inline: 8px;
+  }
+
+  #root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-heading {
+    flex-basis: 40px;
+    min-height: 40px;
+  }
+
+  #root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-compose {
+    padding-bottom: max(8px, env(safe-area-inset-bottom));
+  }
+
+  #root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-compose-surface {
+    padding: 6px 7px;
+    border-radius: 21px;
+  }
+
+  #root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-compose-controls {
+    flex-wrap: wrap;
+  }
+
+  #root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-compose-select select {
+    max-width: min(150px, 36vw);
+  }
+
+  #root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-plugin-trigger > span {
+    display: none;
+  }
+
+  #root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-plugin-chip {
+    max-width: 120px;
+  }
+
+  #root .taskflow-dashboard[data-page="Skills"] .skills-center-heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-compose-controls {
+  direction: ltr;
+  justify-content: space-between;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-compose-tool-buttons {
+  position: relative;
+  flex: 1 1 auto;
+  direction: ltr;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-compose-settings {
+  flex: 0 1 auto;
+  direction: ltr;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-compose textarea:focus-visible {
+  outline: 0;
+  box-shadow: none;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-compose-surface:has(textarea:focus-visible) {
+  border-color: #5b5b5b;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 5%);
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-compose-select select {
+  appearance: none;
+  direction: ltr;
+  padding: 5px 30px 5px 10px;
+  text-align: end;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-provider-picker {
+  position: relative;
+  min-width: 0;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-provider-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  min-height: 36px;
+  max-width: 230px;
+  padding: 3px 8px;
+  color: #e5e5e5;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  cursor: pointer;
+  text-align: start;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-provider-trigger:hover:not(:disabled),
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-provider-trigger[aria-expanded="true"] {
+  background: #292929;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-provider-trigger:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-provider-trigger-copy,
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-provider-menu button > span:not(.ai-chat-provider-mark) {
+  display: grid;
+  min-width: 0;
+  gap: 1px;
+  text-align: start;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-provider-trigger-copy strong,
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-provider-menu button strong {
+  overflow: hidden;
+  font-size: 11px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-provider-trigger-copy small,
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-provider-menu button small {
+  overflow: hidden;
+  color: #a7a7a7;
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-provider-trigger > svg {
+  flex: 0 0 auto;
+  color: #a8a8a8;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-provider-mark {
+  display: grid;
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  color: #d3ddff;
+  border: 1px solid #444d68;
+  border-radius: 9px;
+  background: #272d3b;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-provider-menu {
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block-end: calc(100% + 9px);
+  z-index: 10;
+  display: grid;
+  width: min(300px, calc(100vw - 32px));
+  max-height: min(55dvh, 360px);
+  padding: 6px;
+  overflow: auto;
+  border: 1px solid #414141;
+  border-radius: 14px;
+  background: #282828;
+  box-shadow: 0 16px 40px rgb(0 0 0 / 48%);
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-provider-menu > button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  min-height: 48px;
+  padding: 6px 8px;
+  color: #eee;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  cursor: pointer;
+  text-align: start;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-provider-menu > button:hover,
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-provider-menu > button[aria-selected="true"] {
+  background: #3a3a3a;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-provider-menu > button > span:not(.ai-chat-provider-mark) {
+  flex: 1;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-provider-menu > button > svg {
+  flex: 0 0 auto;
+  color: #9db8ff;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-plugin-mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  color: #d3d3d3;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-plugin-check {
+  width: 15px;
+  height: 15px;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-plugin-chip > svg:first-child {
+  flex: 0 0 auto;
+}
+
+@media (max-width: 620px) {
+  #root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-compose-controls {
+    column-gap: 4px;
+  }
+
+  #root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-compose-tool-buttons,
+  #root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-compose-settings {
+    gap: 2px;
+  }
+
+  #root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-provider-trigger {
+    max-width: min(165px, 42vw);
+    gap: 5px;
+    padding-inline: 5px;
+  }
+
+  #root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-provider-mark {
+    flex-basis: 25px;
+    width: 25px;
+    height: 25px;
+  }
+
+  #root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-mode-select select {
+    max-width: 82px;
+  }
+
+  #root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-compose-select select {
+    max-width: min(100px, 26vw);
+  }
+}
+
+#root .taskflow-sidebar {
+  transition:
+    flex-basis 240ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    width 240ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    padding 240ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    border-width 240ms ease,
+    opacity 160ms ease,
+    transform 220ms ease,
+    visibility 0s linear;
+}
+
+@media (min-width: 781px) {
+  #root .taskflow-dashboard.sidebar-collapsed .taskflow-sidebar {
+    flex: 0 0 0;
+    width: 0;
+    min-width: 0;
+    padding-inline: 0;
+    overflow: hidden;
+    visibility: hidden;
+    border-inline-end-width: 0;
+    opacity: 0;
+    pointer-events: none;
+    transition:
+      flex-basis 240ms cubic-bezier(0.2, 0.8, 0.2, 1),
+      width 240ms cubic-bezier(0.2, 0.8, 0.2, 1),
+      padding 240ms cubic-bezier(0.2, 0.8, 0.2, 1),
+      border-width 240ms ease,
+      opacity 160ms ease,
+      transform 220ms ease,
+      visibility 240ms step-end;
+  }
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-messages,
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-compose,
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-quick-actions,
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-empty,
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-error,
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-notice {
+  width: min(100%, 900px);
+  transition: width 240ms cubic-bezier(0.2, 0.8, 0.2, 1), max-width 240ms ease;
+}
+
+#root .taskflow-dashboard.sidebar-collapsed[data-page="AI Chat"] .ai-chat-messages,
+#root .taskflow-dashboard.sidebar-collapsed[data-page="AI Chat"] .ai-chat-compose,
+#root .taskflow-dashboard.sidebar-collapsed[data-page="AI Chat"] .ai-chat-quick-actions,
+#root .taskflow-dashboard.sidebar-collapsed[data-page="AI Chat"] .ai-chat-empty,
+#root .taskflow-dashboard.sidebar-collapsed[data-page="AI Chat"] .ai-chat-error,
+#root .taskflow-dashboard.sidebar-collapsed[data-page="AI Chat"] .ai-chat-notice {
+  width: min(100%, 1180px);
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-quick-actions button.is-active,
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-quick-actions button[aria-pressed="true"] {
+  color: #e8e8e8;
+  background: #232323;
+  box-shadow: inset 0 0 0 1px #414141;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-quick-actions button.is-active svg,
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-quick-actions button[aria-pressed="true"] svg {
+  color: #b7caff;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-compose-stop {
+  cursor: pointer;
+  transition: background-color 140ms ease, transform 140ms ease;
+}
+
+#root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-compose-stop:hover {
+  background: #5a2929;
+  transform: scale(1.05);
+}
+
+@media (max-width: 780px) {
+  #root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-messages,
+  #root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-compose,
+  #root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-quick-actions,
+  #root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-empty,
+  #root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-error,
+  #root .taskflow-dashboard[data-page="AI Chat"] .ai-chat-notice {
+    width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #root .taskflow-sidebar,
+  #root .taskflow-dashboard[data-page="AI Chat"] :is(.ai-chat-messages, .ai-chat-compose, .ai-chat-quick-actions, .ai-chat-empty, .ai-chat-error, .ai-chat-notice) {
+    transition: none;
+  }
+}

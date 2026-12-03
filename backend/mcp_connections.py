@@ -11,13 +11,24 @@ from urllib.parse import urlparse
 try:
     import httpx2
     from mcp import Client, StdioServerParameters
+    from mcp.client.auth import OAuthClientProvider
+    from mcp.client.auth.exceptions import OAuthFlowError, OAuthRegistrationError, OAuthTokenError
     from mcp.client.streamable_http import streamable_http_client
+    from mcp.shared.auth import AuthorizationCodeResult, OAuthClientInformationFull, OAuthClientMetadata, OAuthToken
     from mcp.shared.exceptions import MCPError
 except ImportError:
     httpx2 = None
     Client = None
     StdioServerParameters = None
+    OAuthClientProvider = None
+    OAuthFlowError = None
+    OAuthRegistrationError = None
+    OAuthTokenError = None
     streamable_http_client = None
+    AuthorizationCodeResult = None
+    OAuthClientInformationFull = None
+    OAuthClientMetadata = None
+    OAuthToken = None
     MCPError = None
 
 
@@ -28,6 +39,9 @@ class MCPConnectionError(Exception):
 _CONNECTION_ERRORS: tuple[type[BaseException], ...] = (OSError, TimeoutError)
 if isinstance(MCPError, type):
     _CONNECTION_ERRORS += (MCPError,)
+for oauth_error in (OAuthFlowError, OAuthRegistrationError, OAuthTokenError):
+    if isinstance(oauth_error, type):
+        _CONNECTION_ERRORS += (oauth_error,)
 if httpx2 is not None and isinstance(getattr(httpx2, "HTTPError", None), type):
     _CONNECTION_ERRORS += (httpx2.HTTPError,)
 
@@ -63,7 +77,7 @@ def validate_remote_endpoint(endpoint: str) -> str:
 
 
 @asynccontextmanager
-async def connect_mcp(config: dict[str, Any]) -> AsyncIterator[Any]:
+async def connect_mcp(config: dict[str, Any], auth_provider: Any | None = None) -> AsyncIterator[Any]:
     if Client is None or StdioServerParameters is None:
         raise RuntimeError("The MCP SDK requires Python 3.11 or newer.")
     try:
@@ -83,7 +97,7 @@ async def connect_mcp(config: dict[str, Any]) -> AsyncIterator[Any]:
         if httpx2 is None or streamable_http_client is None:
             raise RuntimeError("The MCP SDK HTTP transport is unavailable.")
         timeout = httpx2.Timeout(30.0, read=90.0)
-        async with httpx2.AsyncClient(headers=config["headers"], timeout=timeout) as http_client:
+        async with httpx2.AsyncClient(headers=config["headers"], timeout=timeout, auth=auth_provider) as http_client:
             transport = streamable_http_client(endpoint, http_client=http_client)
             async with Client(transport) as client:
                 yield client
