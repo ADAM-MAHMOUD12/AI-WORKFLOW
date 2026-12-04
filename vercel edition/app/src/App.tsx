@@ -7,7 +7,6 @@ import {
   Building2,
   Clapperboard,
   Code2,
-  Film,
   Download,
   Eye,
   FileText,
@@ -50,7 +49,6 @@ import SVGLogoStudio from "./SVGLogoStudio";
 import ArchitecturalPlanStudio from "./ArchitecturalPlanStudio";
 import MotionGraphicsStudio from "./MotionGraphicsStudio";
 import ProgrammingStudio from "./ProgrammingStudio";
-import ContentEditingStudio from "./ContentEditingStudio";
 import StaticWebStudio from "./StaticWebStudio";
 import DocumentAttachments, { documentsAsContext, type TextDocument } from "./DocumentAttachments";
 import AuthGate from "./AuthGate";
@@ -67,6 +65,7 @@ import "./WorkspaceRedesign.css";
 import "./TaskFlowDashboardLayout.css";
 import "./TaskFlowVisualTheme.css";
 import "./TaskFlowGlassSurface.css";
+import "./TaskFlowManusTheme.css";
 
 type Project = {
   id: number;
@@ -122,7 +121,6 @@ const navItems: DashboardNavItem[] = [
   { label: "Design", icon: Brush },
   { label: "Architectural Plan", icon: Building2 },
   { label: "Motion Graphics", icon: Clapperboard },
-  { label: "Content Editing", icon: Film },
   { label: "Static Web", icon: Code2 },
   { label: "Programming", icon: Code2 },
   { label: "Skills", icon: Sparkles },
@@ -295,7 +293,6 @@ function WorkspaceApp() {
   }, [sidebarCollapsed]);
   const visibleNavItems = navItems.filter(({ label }) => {
     if (label === "Motion Graphics") return status?.engine_openfilm_enabled !== false;
-    if (label === "Content Editing") return status?.engine_openfilm_enabled !== false;
     if (label === "AI TaskFlow 3D") return status?.engine_3d_enabled !== false;
     if (label === "Architectural Plan") return status?.engine_2d_enabled !== false || status?.engine_3d_enabled !== false;
     return true;
@@ -1077,16 +1074,6 @@ function WorkspaceApp() {
       />;
     }
 
-    if (page === "Content Editing") {
-      return <ContentEditingStudio
-        onOpenMotion={(prompt) => {
-          sessionStorage.setItem("taskflow-motion-initial-prompt-v1", prompt);
-          setPage("Motion Graphics");
-        }}
-        onOpenTfCode={() => setPage("Programming")}
-      />;
-    }
-
     if (page === "AI TaskFlow 3D") {
       return (
         <section
@@ -1225,10 +1212,10 @@ function WorkspaceApp() {
               <Sparkles size={14} /> {t("مساحة عمل ذكية")}
             </span>
             <h2>
-              {t("خلّي أفكارك تتحول لإنجازات.")}
+              {t("فكرتك أولًا.")}<br />{t("ثم كل شيء في مساره.")}
             </h2>
             <p>
-              {t("نظّم مهامك ومشاريعك، وجهّز المساحة لذكاء اصطناعي تختاره بنفسك.")}
+              {t("مساحة عمل واحدة لمهامك ومشاريعك وأدوات الذكاء الاصطناعي.")}
             </p>
             <button
               className="banner-button"

@@ -1,0 +1,57 @@
+.download-activity {
+  position: fixed;
+  z-index: 1200;
+  right: max(16px, env(safe-area-inset-right));
+  bottom: max(16px, env(safe-area-inset-bottom));
+  display: grid;
+  width: min(440px, calc(100vw - 32px));
+  max-height: min(55vh, 480px);
+  gap: 8px;
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--border-subtle, #343744);
+  border-radius: 14px;
+  color: var(--text, #eeedf5);
+  background: color-mix(in srgb, var(--panel, #1d202a) 96%, transparent);
+  box-shadow: 0 16px 48px rgb(0 0 0 / 28%);
+  backdrop-filter: blur(18px);
+}
+
+.download-activity-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--emerald, #91e2d3);
+  font-size: 13px;
+}
+
+.download-activity-heading strong {
+  flex: 1;
+}
+
+.download-activity-heading > span {
+  min-width: 22px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--emerald, #91e2d3) 18%, transparent);
+  font-size: 11px;
+  text-align: center;
+}
+
+.download-activity-error {
+  margin: 0;
+  color: var(--rose, #eba6c6);
+  font-size: 12px;
+}
+
+.download-activity .model-download-progress {
+  background: color-mix(in srgb, var(--panel, #1d202a) 74%, transparent);
+}
+
+@media (max-width: 600px) {
+  .download-activity {
+    right: 12px;
+    bottom: 12px;
+    width: calc(100vw - 24px);
+  }
+}

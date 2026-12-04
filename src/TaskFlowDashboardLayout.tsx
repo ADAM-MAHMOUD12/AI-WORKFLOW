@@ -16,7 +16,6 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { translate } from "./localization";
-import GlassAppearanceControl from "./GlassAppearanceControl";
 
 // Adapted from the reusable BaseLayout and AppSidebar components in
 // shadcnstore/shadcn-dashboard-landing-template (MIT), pinned in THIRD_PARTY_NOTICES.md.
@@ -452,7 +451,6 @@ export default function TaskFlowDashboardLayout<TWorkspace extends DashboardWork
             >
               <CircleHelp size={18} aria-hidden="true" />
             </button>
-            <GlassAppearanceControl language={props.language} placement="toolbar" />
             <button
               type="button"
               className="taskflow-top-avatar"

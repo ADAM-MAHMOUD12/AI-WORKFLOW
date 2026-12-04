@@ -6,6 +6,8 @@ from fastapi.testclient import TestClient
 
 import database
 import main
+import microcontroller_workspace
+import programming_workspace
 
 
 @pytest.fixture
@@ -35,6 +37,55 @@ def test_database_initialization_migrates_existing_user_table(tmp_path, monkeypa
         columns = {row["name"] for row in db.execute("PRAGMA table_info(users)").fetchall()}
     assert "is_blocked" in columns
     assert "block_note" in columns
+
+
+def test_removing_account_deletes_its_microcontroller_workspace(account_test_database, tmp_path, monkeypatch):
+    workspace_root = tmp_path / "microcontroller-workspaces"
+    monkeypatch.setattr(microcontroller_workspace, "MICROCONTROLLER_WORKSPACE_ROOT", workspace_root)
+
+    with TestClient(main.app) as client:
+        admin_auth = register(client, "workspace-admin")
+        user_auth = register(client, "workspace-user")
+        users = client.get("/api/auth/admin/users", headers=admin_auth).json()
+        user = next(account for account in users if account["username"] == "workspace-user")
+        project_id = "d" * 32
+        programming_workspace.initialize_project_workspace(
+            user["id"],
+            project_id,
+            [{"path": "firmware/firmware.ino", "content": "void setup() {}\nvoid loop() {}\n"}],
+            workspace_root,
+        )
+
+        deleted = client.delete(f"/api/auth/admin/users/{user['id']}", headers=admin_auth)
+
+        assert deleted.status_code == 204
+        assert programming_workspace.read_project_workspace(user["id"], project_id, workspace_root)["files"] == []
+
+
+def test_microcontroller_workspace_api_scopes_projects_by_account(account_test_database, tmp_path, monkeypatch):
+    workspace_root = tmp_path / "microcontroller-workspaces"
+    monkeypatch.setattr(microcontroller_workspace, "MICROCONTROLLER_WORKSPACE_ROOT", workspace_root)
+    monkeypatch.setattr(main, "request_is_loopback", lambda _request: True)
+    project_id = "e" * 32
+    files = [{"path": "firmware/firmware.ino", "content": "void setup() {}\nvoid loop() {}\n"}]
+
+    with TestClient(main.app, base_url="http://127.0.0.1") as client:
+        owner_auth = register(client, "project-owner")
+        other_auth = register(client, "project-other")
+        created = client.post(
+            "/api/microcontrollers/workspace",
+            json={"project_id": project_id, "files": files},
+            headers=owner_auth,
+        )
+        owner_read = client.get(f"/api/microcontrollers/workspace/{project_id}", headers=owner_auth)
+        other_read = client.get(f"/api/microcontrollers/workspace/{project_id}", headers=other_auth)
+
+    assert created.status_code == 200
+    assert owner_read.status_code == 200
+    assert owner_read.json()["files"] == files
+    assert other_read.status_code == 200
+    assert other_read.json()["files"] == []
+    assert not (tmp_path / "programming-workspaces").exists()
 
 
 def register(client: TestClient, username: str):

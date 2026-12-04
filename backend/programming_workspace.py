@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import ctypes
 import hashlib
+import http.client
 import json
 import os
 import platform
@@ -13,12 +14,21 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+import uuid
 import zipfile
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlparse
 
 from fastapi import HTTPException
+
+from download_progress import (
+    DownloadCancelled,
+    advance_download,
+    begin_download,
+    download_cancelled,
+    finish_download,
+)
 
 
 WORKSPACE_ROOT = Path(__file__).resolve().parent / "data" / "programming-workspaces"
@@ -63,22 +73,28 @@ GIT_AUTHOR_NAME_PATTERN = re.compile(r"^[^\x00-\x1f\x7f]{1,100}$")
 GIT_AUTHOR_EMAIL_PATTERN = re.compile(r"^[^\s<>@\x00-\x1f\x7f]+@[^\s<>@\x00-\x1f\x7f]+$")
 
 
-def _owner_directory(owner_id: str | None) -> Path:
+def _owner_directory(owner_id: str | None, workspace_root: Path | None = None) -> Path:
+    workspace_root = workspace_root or WORKSPACE_ROOT
     owner_key = hashlib.sha256((owner_id or "local").encode("utf-8")).hexdigest()
-    return WORKSPACE_ROOT / owner_key
+    return workspace_root / owner_key
 
 
-def _project_directory(owner_id: str | None, project_id: str) -> Path:
+def _project_directory(
+    owner_id: str | None,
+    project_id: str,
+    workspace_root: Path | None = None,
+) -> Path:
     if not PROJECT_ID_PATTERN.fullmatch(project_id):
         raise HTTPException(status_code=422, detail="Invalid programming project identifier.")
-    if WORKSPACE_ROOT.is_symlink():
+    workspace_root = workspace_root or WORKSPACE_ROOT
+    if workspace_root.is_symlink():
         raise HTTPException(status_code=400, detail="The programming workspace root is invalid.")
-    workspace_root = WORKSPACE_ROOT.resolve()
-    owner_directory = _owner_directory(owner_id)
+    resolved_workspace_root = workspace_root.resolve()
+    owner_directory = _owner_directory(owner_id, workspace_root)
     if owner_directory.is_symlink():
         raise HTTPException(status_code=400, detail="The programming workspace path is invalid.")
     owner_directory = owner_directory.resolve()
-    if not owner_directory.is_relative_to(workspace_root):
+    if not owner_directory.is_relative_to(resolved_workspace_root):
         raise HTTPException(status_code=400, detail="The programming workspace path is outside its root.")
     project_directory = owner_directory / project_id
     if project_directory.is_symlink():
@@ -509,24 +525,51 @@ def _download_vscode_installer(installer_path: Path) -> None:
         headers={"User-Agent": "AI-TaskFlow-VSCode-Setup/1.0"},
     )
     deadline = time.monotonic() + VSCODE_INSTALLER_TIMEOUT_SECONDS
+    download_id = f"vscode-installer-{uuid.uuid4().hex}"
     total_bytes = 0
+    download_started = False
     try:
         with urllib.request.urlopen(request, timeout=30) as response, installer_path.open("wb") as installer_file:
             if not response.geturl().lower().startswith("https://"):
                 raise HTTPException(status_code=502, detail="Microsoft installer download did not remain on HTTPS.")
+            content_length = response.headers.get("Content-Length")
+            expected_bytes = None
+            if content_length:
+                try:
+                    expected_bytes = int(content_length)
+                except ValueError as exc:
+                    raise HTTPException(status_code=502, detail="Microsoft returned an invalid installer size.") from exc
+                if expected_bytes < 0 or expected_bytes > VSCODE_INSTALLER_MAX_BYTES:
+                    raise HTTPException(status_code=413, detail="The VS Code installer download exceeded the size limit.")
+            begin_download(download_id, expected_bytes, label="تنزيل مثبّت Visual Studio Code")
+            download_started = True
             while chunk := response.read(1024 * 1024):
+                if download_cancelled(download_id):
+                    raise DownloadCancelled("Download was stopped by the user.")
                 if time.monotonic() > deadline:
                     raise HTTPException(status_code=504, detail="Downloading the VS Code installer timed out.")
                 total_bytes += len(chunk)
                 if total_bytes > VSCODE_INSTALLER_MAX_BYTES:
                     raise HTTPException(status_code=413, detail="The VS Code installer download exceeded the size limit.")
                 installer_file.write(chunk)
-    except HTTPException:
+                advance_download(download_id, len(chunk))
+    except DownloadCancelled:
+        if download_started:
+            finish_download(download_id, False, "تم إيقاف تنزيل مثبّت Visual Studio Code.")
         raise
-    except (OSError, TimeoutError) as exc:
+    except HTTPException:
+        if download_started:
+            finish_download(download_id, False, "تعذّر تنزيل مثبّت Visual Studio Code.")
+        raise
+    except (OSError, TimeoutError, http.client.HTTPException, urllib.error.URLError) as exc:
+        if download_started:
+            finish_download(download_id, False, str(exc))
         raise HTTPException(status_code=502, detail=f"Could not download VS Code from Microsoft: {exc}") from exc
     if total_bytes == 0:
+        if download_started:
+            finish_download(download_id, False, "أعاد Microsoft ملف تثبيت فارغًا.")
         raise HTTPException(status_code=502, detail="Microsoft returned an empty VS Code installer.")
+    finish_download(download_id, True)
 
 
 def _install_vscode_user_setup() -> Path:
@@ -653,10 +696,10 @@ def _ensure_vscode_extension(executable: Path, extension_package: Path) -> None:
         raise HTTPException(status_code=500, detail=f"VS Code failed to install the TF CODE extension with exit code {install_exit_code}.")
 
 
-def launch_vscode_project(owner_id: str | None, project_id: str) -> dict[str, str | bool | int]:
+def launch_vscode_project(owner_id: str | None, project_id: str, workspace_root: Path | None = None) -> dict[str, str | bool | int]:
     if os.name != "nt":
         raise HTTPException(status_code=501, detail="Automatic VS Code setup is currently supported on Windows only.")
-    project_directory = _project_directory(owner_id, project_id)
+    project_directory = _project_directory(owner_id, project_id, workspace_root)
     if not project_directory.is_dir():
         raise HTTPException(status_code=404, detail="The TF CODE project workspace does not exist.")
 
@@ -752,8 +795,9 @@ def initialize_project_workspace(
     owner_id: str | None,
     project_id: str,
     files: list[dict[str, str]],
+    workspace_root: Path | None = None,
 ) -> dict[str, str | list[dict[str, str]] | bool]:
-    project_directory = _project_directory(owner_id, project_id)
+    project_directory = _project_directory(owner_id, project_id, workspace_root)
     if project_directory.exists() and not project_directory.is_dir():
         raise HTTPException(status_code=400, detail="The programming project path is not a directory.")
     if not project_directory.exists():
@@ -761,7 +805,7 @@ def initialize_project_workspace(
         _write_project_files(project_directory, files)
     return {
         "working_directory": str(project_directory),
-        **read_project_workspace(owner_id, project_id),
+        **read_project_workspace(owner_id, project_id, workspace_root),
     }
 
 
@@ -769,8 +813,9 @@ def write_project_workspace(
     owner_id: str | None,
     project_id: str,
     files: list[dict[str, str]],
+    workspace_root: Path | None = None,
 ) -> dict[str, str]:
-    project_directory = _project_directory(owner_id, project_id)
+    project_directory = _project_directory(owner_id, project_id, workspace_root)
     if project_directory.exists() and not project_directory.is_dir():
         raise HTTPException(status_code=400, detail="The programming project path is not a directory.")
     project_directory.mkdir(parents=True, exist_ok=True)
@@ -1111,8 +1156,9 @@ def git_push_repository(
 def read_project_workspace(
     owner_id: str | None,
     project_id: str,
+    workspace_root: Path | None = None,
 ) -> dict[str, list[dict[str, str]] | bool]:
-    project_directory = _project_directory(owner_id, project_id)
+    project_directory = _project_directory(owner_id, project_id, workspace_root)
     if not project_directory.exists():
         return {"files": [], "truncated": False}
     if not project_directory.is_dir():

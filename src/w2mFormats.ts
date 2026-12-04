@@ -14,10 +14,10 @@ export type W2MDesignAction = Record<string, string | number>;
 export type W2MDesign = { title: string; actions: W2MDesignAction[] };
 
 function fail(section: string, line: number, message: string): never {
-  throw new Error(`W2M/2 ${section} (سطر ${line}): ${message}`);
+  throw new Error(`W2M/3 ${section} (سطر ${line}): ${message}`);
 }
 
-function sourceLines(source: string, section: string, versions: readonly string[] = ["W2M/2"]): string[] {
+function sourceLines(source: string, section: string, versions: readonly string[] = ["W2M/2", "W2M/3"]): string[] {
   let cleaned = source.replace(/^\uFEFF/, "").trim()
     .replace(/\r?\n```[ \t]*$/, "");
   const headers = versions.map((version) => `${version} ${section}`);

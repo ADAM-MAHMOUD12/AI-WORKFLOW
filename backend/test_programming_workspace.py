@@ -9,6 +9,7 @@ import pytest
 from fastapi import HTTPException
 
 import programming_workspace
+from download_progress import active_downloads
 
 
 def _write_vscode_extension_package(path: Path, version: str) -> None:
@@ -120,6 +121,37 @@ def test_find_vscode_bridge_port_matches_the_requested_workspace(tmp_path, monke
     monkeypatch.setattr(programming_workspace.urllib.request, "urlopen", fake_urlopen)
 
     assert programming_workspace._find_vscode_bridge_port(tmp_path) == 17392
+
+
+def test_vscode_installer_reports_real_transfer_size(tmp_path, monkeypatch):
+    class FakeResponse:
+        headers = {"Content-Length": "10"}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def geturl(self):
+            return "https://update.code.visualstudio.com/latest/win32-x64-user/stable"
+
+        def read(self, _size):
+            data = getattr(self, "data", b"0123456789")
+            self.data = b""
+            return data
+
+    monkeypatch.setattr(programming_workspace.platform, "machine", lambda: "AMD64")
+    monkeypatch.setattr(programming_workspace.urllib.request, "urlopen", lambda *_args, **_kwargs: FakeResponse())
+    installer = tmp_path / "VSCodeSetup.exe"
+
+    programming_workspace._download_vscode_installer(installer)
+
+    assert installer.read_bytes() == b"0123456789"
+    progress = next(item for item in active_downloads() if item["label"] == "تنزيل مثبّت Visual Studio Code")
+    assert progress["state"] == "complete"
+    assert progress["bytes_downloaded"] == 10
+    assert progress["bytes_total"] == 10
 
 
 def test_wait_for_vscode_bridge_times_out_when_extension_is_unavailable(monkeypatch, tmp_path):

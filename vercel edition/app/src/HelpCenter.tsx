@@ -316,7 +316,7 @@ export default function HelpCenter({ onClose }: { onClose: () => void }) {
               </ol>
               <div className="help-warning"><AlertTriangle size={18}/><p>{translate("تنتهي صلاحية رمز الربط بعد خمس دقائق ويُستخدم مرة واحدة؛ إذا انتهت صلاحيته فابدأ اتصالًا جديدًا من VS Code. يجب أن يطابق مجلد VS Code المفتوح مساحة المشروع المرتبطة.", language)}</p></div>
               <ul className="help-bullets">
-                <li>{translate("ربط VS Code والمساعد المحلي مستقلان: ربط الإضافة يتيح قراءة الملفات وتعديلها وتشغيل الطرفية؛ ربط المساعد المحلي يتيح خدمات الجهاز الأخرى.", language)}</li>
+                <li>{translate("ربط VS Code والمساعد المحلي مستقلان: ربط الإضافة يتيح قراءة الملفات وتعديلها وتشغيل الطرفية؛ المساعد المحلي مخصص لميزات البرمجة فقط.", language)}</li>
                 <li>{translate("في وضع المراجعة تظهر الإجراءات المقترحة قبل تطبيقها. ويتطلب Git pull وGit push تأكيدًا منفصلًا داخل VS Code دائمًا، حتى في الوضع التلقائي.", language)}</li>
                 <li>{translate("تستخدم عمليات Git بيانات الاعتماد التي يديرها VS Code أو Git على جهازك؛ ربط GitHub في TaskFlow لا يرسل رمز GitHub إلى الإضافة.", language)}</li>
               </ul>

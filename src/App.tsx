@@ -25,6 +25,7 @@ import {
   Sparkles,
   Target,
   Table2,
+  Trash2,
   Workflow,
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
@@ -54,6 +55,7 @@ import MotionGraphicsStudio from "./MotionGraphicsStudio";
 import ProgrammingStudio from "./ProgrammingStudio";
 import MicrocontrollerStudio from "./MicrocontrollerStudio";
 import MCPConnections from "./MCPConnections";
+import DownloadActivity from "./DownloadActivity";
 import ContentEditingStudio from "./ContentEditingStudio";
 import DocumentAttachments, { documentsAsContext, type TextDocument } from "./DocumentAttachments";
 import AuthGate from "./AuthGate";
@@ -70,13 +72,17 @@ import "./WorkspaceRedesign.css";
 import "./TaskFlowDashboardLayout.css";
 import "./TaskFlowVisualTheme.css";
 import "./TaskFlowGlassSurface.css";
+import "./TaskFlowChatInspiredTheme.css";
+import "./TaskFlowUnifiedBlackTheme.css";
 
+type ProjectType = "عام" | "برمجي" | "تصميم" | "تخطيط" | "محتوى" | "تحليل";
 type Project = {
   id: number;
   name: string;
   description: string;
   progress: number;
   color: string;
+  type?: ProjectType;
 };
 
 type Task = {
@@ -145,6 +151,7 @@ function loadSavedData(): SavedData {
     };
     data.tasks = data.tasks?.filter((task) => !DEMO_TASK_TITLES.has(task.title));
     data.projects = data.projects?.filter((project) => !DEMO_PROJECT_NAMES.has(project.name));
+    data.projects = data.projects?.map((project) => ({ ...project, type: project.type ?? "عام" }));
     if (data.markdown === DEMO_MARKDOWN) data.markdown = "";
     if (localStorage.getItem(DEMO_MIGRATION_KEY) !== "done") {
       localStorage.setItem(DEMO_MIGRATION_KEY, "done");
@@ -318,6 +325,7 @@ function WorkspaceApp() {
   const [newTask, setNewTask] = useState("");
   const [newTaskDifficulty, setNewTaskDifficulty] = useState<Task["difficulty"]>("متوسط");
   const [newProject, setNewProject] = useState("");
+  const [newProjectType, setNewProjectType] = useState<ProjectType>("عام");
   const [showTaskInput, setShowTaskInput] = useState(false);
   const [showProjectInput, setShowProjectInput] = useState(false);
   const [search, setSearch] = useState("");
@@ -408,13 +416,15 @@ function WorkspaceApp() {
       {
         id: Date.now(),
         name: newProject.trim(),
-        description: "مشروع جديد",
+        description: `مشروع ${newProjectType}`,
         progress: 0,
         color: "purple",
+        type: newProjectType,
       },
     ]);
 
     setNewProject("");
+    setNewProjectType("عام");
     setShowProjectInput(false);
   }
 
@@ -525,7 +535,7 @@ function WorkspaceApp() {
           results.push(describeAIAppAction(action));
           break;
         case "project.create":
-          setProjects((current) => [...current, { id: Math.max(Date.now(), ...current.map((project) => project.id + 1)), name: action.name, description: action.description ?? "مشروع جديد", progress: 0, color: "green" }]);
+          setProjects((current) => [...current, { id: Math.max(Date.now(), ...current.map((project) => project.id + 1)), name: action.name, description: action.description ?? "مشروع جديد", progress: 0, color: "green", type: action.projectType ?? "عام" }]);
           results.push(describeAIAppAction(action));
           break;
         case "project.update": {
@@ -536,6 +546,7 @@ function WorkspaceApp() {
             ...(action.name !== undefined ? { name: action.name } : {}),
             ...(action.description !== undefined ? { description: action.description } : {}),
             ...(action.progress !== undefined ? { progress: action.progress } : {}),
+            ...(action.projectType !== undefined ? { type: action.projectType } : {}),
           } : item));
           if (action.name && action.name !== project.name) setTasks((current) => current.map((task) => task.project === project.name ? { ...task, project: action.name! } : task));
           results.push(describeAIAppAction(action));
@@ -1021,6 +1032,9 @@ function WorkspaceApp() {
                 onChange={(event) => setNewProject(event.target.value)}
                 placeholder={t("اسم المشروع الجديد...")}
               />
+              <select value={newProjectType} onChange={(event) => setNewProjectType(event.target.value as ProjectType)} aria-label="نوع المشروع">
+                {(["عام", "برمجي", "تصميم", "تخطيط", "محتوى", "تحليل"] as ProjectType[]).map((type) => <option value={type} key={type}>{type}</option>)}
+              </select>
               <button className="primary-button" type="submit">
                 {t("إنشاء")}
               </button>
@@ -1036,6 +1050,7 @@ function WorkspaceApp() {
                 </div>
                 <h3>{project.name}</h3>
                 <p>{project.description}</p>
+                <span className="project-type-badge">{project.type ?? "عام"}</span>
 
                 <div className="progress-meta">
                   <span>{t("التقدم")}</span>
@@ -1046,12 +1061,25 @@ function WorkspaceApp() {
                   <div style={{ width: `${project.progress}%` }} />
                 </div>
 
-                <button
-                  className="text-button"
-                  onClick={() => setPage("Flowchart")}
-                >
-                  {t("عرض سير المشروع")} <GitBranch size={15} />
-                </button>
+                <div className="project-card-actions">
+                  <button
+                    className="text-button"
+                    onClick={() => setPage("Flowchart")}
+                  >
+                    {t("عرض سير المشروع")} <GitBranch size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    className="project-delete-button"
+                    title="حذف المشروع"
+                    aria-label={`حذف المشروع ${project.name}`}
+                    onClick={() => {
+                      if (!window.confirm(`حذف المشروع «${project.name}»؟ سيحذف المهام المرتبطة به من مساحة العمل الحالية فقط.`)) return;
+                      setProjects((current) => current.filter((item) => item.id !== project.id));
+                      setTasks((current) => current.filter((task) => task.project !== project.name));
+                    }}
+                  ><Trash2 size={15} /> حذف</button>
+                </div>
               </article>
             ))}
           </div>
@@ -1122,6 +1150,8 @@ function WorkspaceApp() {
         onApplyFlowchart={applyAIFlowchart}
         onApplyMarkdown={(value) => { setMarkdown(value); setPage("Markdown"); }}
         onExecuteActions={executeAIAppActions}
+        onOpenSkills={() => setPage("Skills")}
+        onOpenMcp={() => setPage("MCP Connections")}
         appControlContext={appControlContext}
         defaultMode={preferences.defaultChatMode}
         projectContext={`المشاريع: ${projects.map((project) => `${project.name} (${project.description})`).join("، ")}\nالمهام: ${tasks.map((task) => `${task.done ? "منجزة" : "مفتوحة"}: ${task.title} [${task.project}]`).join("؛ ")}`}
@@ -1191,32 +1221,37 @@ function WorkspaceApp() {
             </div>
           </div>
 
-          <form className="settings-card profile-settings" onSubmit={(event) => { event.preventDefault(); setProfileNotice(t("تم حفظ بيانات الملف الشخصي على هذا الجهاز.")); }}>
-            <h3>{t("الملف الشخصي")}</h3>
-            <p>{t("تُحفظ هذه البيانات في قاعدة البيانات المحلية ولا تُرسل إلى مزوّد الذكاء الاصطناعي.")}</p>
-            <div className="settings-fields">
-              <label><span>{t("الاسم المعروض")}</span><input value={profile.name} onChange={(event) => { setProfile({ ...profile, name: event.target.value }); setProfileNotice(""); }} maxLength={60} required /></label>
-              <label><span>{t("البريد الإلكتروني")}</span><input value={profile.email} onChange={(event) => { setProfile({ ...profile, email: event.target.value }); setProfileNotice(""); }} type="email" maxLength={120} placeholder="name@example.com" /></label>
+          <div className="settings-overview-grid">
+            <form className="settings-card profile-settings" onSubmit={(event) => { event.preventDefault(); setProfileNotice(t("تم حفظ بيانات الملف الشخصي على هذا الجهاز.")); }}>
+              <h3>{t("الملف الشخصي")}</h3>
+              <p>{t("تُحفظ هذه البيانات في قاعدة البيانات المحلية ولا تُرسل إلى مزوّد الذكاء الاصطناعي.")}</p>
+              <div className="settings-fields">
+                <label><span>{t("الاسم المعروض")}</span><input value={profile.name} onChange={(event) => { setProfile({ ...profile, name: event.target.value }); setProfileNotice(""); }} maxLength={60} required /></label>
+                <label><span>{t("البريد الإلكتروني")}</span><input value={profile.email} onChange={(event) => { setProfile({ ...profile, email: event.target.value }); setProfileNotice(""); }} type="email" maxLength={120} placeholder="name@example.com" /></label>
+              </div>
+              <div className="settings-card-footer"><span role="status">{profileNotice}</span><button className="primary-button" type="submit">{t("حفظ الملف الشخصي")}</button></div>
+            </form>
+
+            <div className="settings-card settings-preferences">
+              <h3>{t("تجربة الاستخدام")}</h3>
+              <label className="settings-toggle"><span><strong>{t("واجهة مضغوطة")}</strong><small>{t("تقليل المسافات حول الأقسام لعرض محتوى أكثر.")}</small></span><input type="checkbox" checked={preferences.compactMode} onChange={(event) => setPreferences({ ...preferences, compactMode: event.target.checked })} /></label>
+              <label className="settings-fields"><span>{t("النمط الافتراضي لمحادثة AI")}</span><select value={preferences.defaultChatMode} onChange={(event) => setPreferences({ ...preferences, defaultChatMode: event.target.value as WorkspacePreferences["defaultChatMode"] })}><option value="auto">{t("تلقائي")}</option><option value="chat">{t("محادثة عادية")}</option></select></label>
+              <label className="settings-fields"><span>{t("لغة الواجهة")}</span><select value={language} onChange={(event) => saveLanguage(event.target.value === "en" ? "en" : "ar")}><option value="ar">العربية</option><option value="en">English</option></select></label>
             </div>
-            <div className="settings-card-footer"><span role="status">{profileNotice}</span><button className="primary-button" type="submit">{t("حفظ الملف الشخصي")}</button></div>
-          </form>
 
-          <div className="settings-card">
-            <h3>{t("تجربة الاستخدام")}</h3>
-            <label className="settings-toggle"><span><strong>{t("واجهة مضغوطة")}</strong><small>{t("تقليل المسافات حول الأقسام لعرض محتوى أكثر.")}</small></span><input type="checkbox" checked={preferences.compactMode} onChange={(event) => setPreferences({ ...preferences, compactMode: event.target.checked })} /></label>
-            <label className="settings-fields"><span>{t("النمط الافتراضي لمحادثة AI")}</span><select value={preferences.defaultChatMode} onChange={(event) => setPreferences({ ...preferences, defaultChatMode: event.target.value as WorkspacePreferences["defaultChatMode"] })}><option value="auto">{t("تلقائي")}</option><option value="chat">{t("محادثة عادية")}</option></select></label>
-            <label className="settings-fields"><span>{t("لغة الواجهة")}</span><select value={language} onChange={(event) => saveLanguage(event.target.value === "en" ? "en" : "ar")}><option value="ar">العربية</option><option value="en">English</option></select></label>
+            <div className="settings-card settings-data">
+              <h3>{t("البيانات والاتصالات")}</h3>
+              <p>{t("تُحفظ المهام والمشروعات والمستندات والإعدادات في قاعدة البيانات المحلية. مفاتيح مزوّدي AI محفوظة مشفّرة في قاعدة بيانات الباكيند.")}</p>
+              <button className="secondary-button" onClick={() => setPage("AI Providers")}><BrainCircuit size={16} /> {t("إدارة مزوّدي AI")}</button>
+            </div>
           </div>
 
-          <div className="settings-card">
-            <h3>{t("البيانات والاتصالات")}</h3>
-            <p>{t("تُحفظ المهام والمشروعات والمستندات والإعدادات في قاعدة البيانات المحلية. مفاتيح مزوّدي AI محفوظة مشفّرة في قاعدة بيانات الباكيند.")}</p>
-            <button className="secondary-button" onClick={() => setPage("AI Providers")}><BrainCircuit size={16} /> {t("إدارة مزوّدي AI")}</button>
+          <div className="settings-account-grid">
+            {user && <GitHubAccountSettings />}
+            {user && <TelegramBotSettings />}
+            {user && <AccountSecuritySettings />}
+            {user?.role === "admin" && <ServerAccessSettings />}
           </div>
-          {user && <GitHubAccountSettings />}
-          {user && <TelegramBotSettings />}
-          {user && <AccountSecuritySettings />}
-          {user?.role === "admin" && <ServerAccessSettings />}
         </>
       );
     }
@@ -1405,6 +1440,7 @@ function WorkspaceApp() {
       canOpen3D={status?.engine_3d_enabled !== false}
       overlays={
         <>
+          <DownloadActivity />
           {showHelp && <HelpCenter onClose={() => setShowHelp(false)} />}
           {show3DLauncher && (
             <div className="taskflow3d-modal-backdrop" role="presentation" onMouseDown={() => setShow3DLauncher(false)}>

@@ -1246,6 +1246,42 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   min-height: 38px;
 }
 
+.project-type-badge {
+  display: inline-flex;
+  width: fit-content;
+  margin: -4px 0 8px;
+  padding: 3px 8px;
+  border: 1px solid rgba(155, 142, 255, 0.24);
+  border-radius: 999px;
+  color: #cfc8ff;
+  background: rgba(155, 142, 255, 0.08);
+  font-size: 10px;
+}
+
+.project-card-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.project-delete-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  color: #e89b9b;
+  background: transparent;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.project-delete-button:hover {
+  color: #ffc4c4;
+}
+
 /* ==========================================================================
    Footer & Meta
    ========================================================================== */

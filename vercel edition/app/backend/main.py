@@ -5181,6 +5181,41 @@ def scene_node_count(graph: dict[str, Any]) -> int:
     return len(nodes) if isinstance(nodes, dict) else 0
 
 
+async def aedifex_service_request(method: str, path: str, payload: dict[str, Any] | None = None) -> Any:
+    service_url = os.getenv("AEDIFEX_URL", "").strip().rstrip("/")
+    if not service_url:
+        raise HTTPException(status_code=503, detail="The hosted AI TaskFlow 3D service is not configured.")
+    try:
+        async with httpx.AsyncClient(timeout=45.0, trust_env=False) as client:
+            response = await client.request(
+                method,
+                f"{service_url}/{path.lstrip('/')}",
+                json=payload,
+                headers={"Content-Type": "application/json"},
+            )
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail="The hosted AI TaskFlow 3D service is unavailable.") from exc
+    try:
+        result = response.json()
+    except ValueError:
+        result = None
+    if response.is_error:
+        detail = result.get("details", result.get("error")) if isinstance(result, dict) else None
+        status = response.status_code if 400 <= response.status_code < 500 else 502
+        raise HTTPException(status_code=status, detail=str(detail or "The hosted AI TaskFlow 3D service rejected the request."))
+    return result
+
+
+def normalize_aedifex_graph(graph: dict[str, Any]) -> dict[str, Any]:
+    nodes = graph.get("nodes")
+    if isinstance(nodes, list):
+        graph["nodes"] = {
+            node["id"]: node for node in nodes
+            if isinstance(node, dict) and isinstance(node.get("id"), str)
+        }
+    return graph
+
+
 @app.get("/api/scenes")
 @app.get("/engine/3d/api/scenes")
 async def list_hosted_aedifex_scenes(request: Request):
@@ -5213,6 +5248,15 @@ async def create_hosted_aedifex_scene(request: Request):
     graph = payload.get("graph")
     if not isinstance(graph, dict):
         raise HTTPException(status_code=422, detail="Invalid scene graph.")
+    graph = normalize_aedifex_graph(graph)
+    scene_id = str(payload.get("id") or uuid.uuid4().hex[:12])
+    name = str(payload.get("name") or "Project #1").strip()[:200]
+    await aedifex_service_request("POST", "api/scenes", {
+        **payload,
+        "id": scene_id,
+        "name": name,
+        "graph": graph,
+    })
     principal = session_user(bearer_token(request.headers.get("authorization")))
     owner_id = principal["id"] if principal else None
     graph_json = json.dumps(graph, ensure_ascii=False, separators=(",", ":"))
@@ -5251,8 +5295,18 @@ async def update_hosted_aedifex_scene(scene_id: str, request: Request):
     graph = payload.get("graph") if isinstance(payload, dict) else None
     if not isinstance(graph, dict):
         raise HTTPException(status_code=422, detail="Invalid scene graph.")
+    graph = normalize_aedifex_graph(graph)
     name = str(payload.get("name") or "Project #1").strip()[:200]
     graph_json = json.dumps(graph, ensure_ascii=False, separators=(",", ":"))
+    with db_connection() as db:
+        existing = db.execute("SELECT * FROM aedifex_scenes WHERE id = ?", (scene_id,)).fetchone()
+        if existing is None:
+            raise HTTPException(status_code=404, detail="Project not found.")
+    await aedifex_service_request(
+        "PUT",
+        f"api/scenes/{quote(scene_id, safe='')}",
+        {**payload, "name": name, "graph": graph},
+    )
     with db_connection() as db:
         existing = db.execute("SELECT * FROM aedifex_scenes WHERE id = ?", (scene_id,)).fetchone()
         if existing is None:
@@ -5269,6 +5323,7 @@ async def update_hosted_aedifex_scene(scene_id: str, request: Request):
 @app.delete("/api/scenes/{scene_id}", status_code=204)
 @app.delete("/engine/3d/api/scenes/{scene_id}", status_code=204)
 async def delete_hosted_aedifex_scene(scene_id: str):
+    await aedifex_service_request("DELETE", f"api/scenes/{quote(scene_id, safe='')}")
     with db_connection() as db:
         cursor = db.execute("DELETE FROM aedifex_scenes WHERE id = ?", (scene_id,))
         if cursor.rowcount == 0:
@@ -5279,49 +5334,16 @@ async def delete_hosted_aedifex_scene(scene_id: str):
 @app.post("/api/aedifex/scenes", dependencies=[Depends(require_api_token)])
 async def create_aedifex_scene(payload: dict[str, Any], principal: dict[str, Any] | None = Depends(require_api_token)):
     """Create a scene in AI TaskFlow 3D and normalize its graph for the editor API."""
-    if IS_VERCEL:
-        scene_id = str(payload.get("id") or uuid.uuid4().hex[:12])
-        name = str(payload.get("name") or "AI TaskFlow 3D Plan").strip()[:200]
-        graph = payload.get("graph")
-        if not isinstance(graph, dict):
-            raise HTTPException(status_code=422, detail="Invalid 3D scene graph.")
-        graph_json = json.dumps(graph, ensure_ascii=False, separators=(",", ":"))
-        owner_id = principal["id"] if principal else None
-        with db_connection() as db:
-            db.execute(
-                """
-                INSERT INTO aedifex_scenes (id, user_id, name, graph_json, thumbnail_url, version, node_count, created_at, updated_at)
-                VALUES (?, ?, ?, ?, NULL, 1, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-                ON CONFLICT(id) DO UPDATE SET name = excluded.name, graph_json = excluded.graph_json,
-                    node_count = excluded.node_count, version = aedifex_scenes.version + 1,
-                    updated_at = CURRENT_TIMESTAMP
-                """,
-                (scene_id, owner_id, name, graph_json, scene_node_count(graph)),
-            )
-            row = db.execute("SELECT * FROM aedifex_scenes WHERE id = ?", (scene_id,)).fetchone()
-        return aedifex_scene_record(row)
     aedifex_url = os.getenv("AEDIFEX_URL", "").strip().rstrip("/")
     if aedifex_url:
-        aedifex_url = f"{aedifex_url}/api/scenes" if IS_VERCEL else aedifex_url
+        aedifex_url = f"{aedifex_url}/api/scenes"
     if not aedifex_url:
         if IS_VERCEL:
-            public_origin = os.getenv("TASKFLOW_PUBLIC_URL", "").strip().rstrip("/")
-            if not public_origin:
-                deployment_host = (
-                    os.getenv("VERCEL_PROJECT_PRODUCTION_URL", "").strip()
-                    or os.getenv("VERCEL_URL", "").strip()
-                )
-                if deployment_host:
-                    public_origin = f"https://{deployment_host.removeprefix('https://')}"
-            if public_origin:
-                aedifex_url = f"{public_origin}/engine/3d/api/scenes"
-            else:
-                raise HTTPException(status_code=503, detail="The hosted AI TaskFlow 3D service is not configured.")
-        else:
-            aedifex_url = "http://127.0.0.1:3002/api/scenes"
+            raise HTTPException(status_code=503, detail="The hosted AI TaskFlow 3D service is not configured.")
+        aedifex_url = "http://127.0.0.1:3002/api/scenes"
     graph = payload.get("graph")
     if isinstance(graph, dict) and isinstance(graph.get("nodes"), list):
-        graph["nodes"] = {node["id"]: node for node in graph["nodes"] if isinstance(node, dict) and node.get("id")}
+        payload["graph"] = normalize_aedifex_graph(graph)
     try:
         async with httpx.AsyncClient(timeout=45.0, trust_env=False) as client:
             response = await client.post(aedifex_url, json=payload, headers={"Content-Type": "application/json"})
@@ -5334,6 +5356,27 @@ async def create_aedifex_scene(payload: dict[str, Any], principal: dict[str, Any
         except ValueError:
             detail = response.text
         raise HTTPException(status_code=response.status_code, detail=f"AI TaskFlow 3D rejected the scene: {detail}")
+    if IS_VERCEL:
+        scene_id = str(payload.get("id") or uuid.uuid4().hex[:12])
+        name = str(payload.get("name") or "AI TaskFlow 3D Plan").strip()[:200]
+        graph = payload.get("graph")
+        if not isinstance(graph, dict):
+            raise HTTPException(status_code=422, detail="Invalid 3D scene graph.")
+        graph = normalize_aedifex_graph(graph)
+        owner_id = principal["id"] if principal else None
+        with db_connection() as db:
+            db.execute(
+                """
+                INSERT INTO aedifex_scenes (id, user_id, name, graph_json, thumbnail_url, version, node_count, created_at, updated_at)
+                VALUES (?, ?, ?, ?, NULL, 1, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                ON CONFLICT(id) DO UPDATE SET name = excluded.name, graph_json = excluded.graph_json,
+                    node_count = excluded.node_count, version = aedifex_scenes.version + 1,
+                    updated_at = CURRENT_TIMESTAMP
+                """,
+                (scene_id, owner_id, name, json.dumps(graph, ensure_ascii=False, separators=(",", ":")), scene_node_count(graph)),
+            )
+            row = db.execute("SELECT * FROM aedifex_scenes WHERE id = ?", (scene_id,)).fetchone()
+        return aedifex_scene_record(row)
     return response.json()
 
 

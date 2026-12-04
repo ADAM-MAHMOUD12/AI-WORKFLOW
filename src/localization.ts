@@ -242,6 +242,16 @@ const featureEnglish: Record<string, string> = {
   "موافقة واستدعاء الأداة": "Approve and call tool",
   "قد تقرأ الأداة أو تغيّر بيانات أو تتصل بخدمة خارجية. راجع المعاملات؛ لن يحدث تشغيل تلقائي.": "The tool may read or change data or contact an external service. Review the arguments; nothing runs automatically.",
   "قد يبدأ هذا الطلب عملية محلية جديدة، إضافة إلى أثر الأداة. راجع المصدر والمعاملات؛ لن يحدث تشغيل تلقائي.": "This request may start a new local process in addition to the tool's effects. Review its source and arguments; nothing runs automatically.",
+  "اتصال الباكيند المحلي": "Local backend connection",
+  "متصل ويستجيب": "Connected and responding",
+  "لا يستجيب": "Not responding",
+  "جارٍ التحقق": "Checking",
+  "نسبة استجابة الباكيند المحلي": "Local backend responsiveness",
+  "الوقت المنقضي": "Elapsed time",
+  "النسبة تقيس اتصال الخادم فقط، وليست تقدم التصميم؛ Canva لا ترسل نسبة أثناء المعالجة.": "This percentage measures backend connectivity only, not design progress; Canva does not report a percentage while processing.",
+  "الفحص التالي خلال": "Next status check in",
+  "الوقت المتبقي حتى فحص حالة المهمة": "Time remaining until the next job status check",
+  "هذا العدّاد يحدد موعد فحص الحالة فقط، وليس نسبة إنجاز Canva.": "This countdown shows when the status will be checked again, not Canva's design completion percentage.",
   "محادثة TaskFlow": "TaskFlow chat",
   "اطلب من المساعد إدارة مهامك ومشاريعك وأقسام مساحة العمل بعد مراجعة أوامره.": "Ask the assistant to manage tasks, projects, and workspace sections after reviewing its proposed actions.",
   "إيقاف المهارات وإلغاء طلبها الجاري": "Disable skills and cancel the current request",
@@ -591,6 +601,14 @@ const featureEnglish: Record<string, string> = {
   "جارٍ التنزيل": "Downloading",
   "المتبقي": "remaining",
   "تم تنزيل": "Downloaded",
+  "فك الملفات": "Extracting files",
+  "جارٍ فك الملفات": "Extracting files",
+  "تم فكها": "extracted",
+  "تقديري": "estimated",
+  "الوقت المتبقي": "Time remaining",
+  "تم إيقاف التنزيل": "Download stopped",
+  "جارٍ إيقاف التنزيل...": "Stopping download...",
+  "إيقاف التنزيل": "Stop download",
   "تنزيل الصوت المحلي": "Download local voice",
   "تنزيل نموذج Whisper المحلي": "Download local Whisper model",
   "تنزيل Florence-2 المحلي": "Download local Florence-2",
@@ -1216,7 +1234,9 @@ export function translate(text: string, language: Language): string {
   const exact = english[text] ?? featureEnglish[text];
   if (exact) return exact;
 
-  let match = /^الموديل (.+) لا يدعم الصور حسب اسمه\. اختر موديلًا بديلًا للرؤية\.$/.exec(text);
+  let match = /^تعذّر الاتصال بخادم TaskFlow المحلي على المنفذ (\d+)\. أعد تشغيل هذه النسخة\. إذا انقطع الاتصال أثناء استدعاء MCP، تحقّق من نتيجة الخدمة قبل إعادة الطلب لتجنّب التكرار\.$/.exec(text);
+  if (match) return `Could not connect to this TaskFlow backend on port ${match[1]}. Restart this instance. If the connection dropped during an MCP call, check the service result before retrying to avoid duplicate actions.`;
+  match = /^الموديل (.+) لا يدعم الصور حسب اسمه\. اختر موديلًا بديلًا للرؤية\.$/.exec(text);
   if (match) return `Model ${match[1]} does not appear to support images. Choose another vision-capable model.`;
   match = /^مزوّد «(.+)» يطلب رصيدًا أو اشتراكًا صالحًا\. أضف رصيدًا لدى المزوّد أو اختر مزوّدًا آخر\.$/.exec(text);
   if (match) return `Provider “${match[1]}” requires available credit or an active subscription. Add provider credit or choose another provider.`;

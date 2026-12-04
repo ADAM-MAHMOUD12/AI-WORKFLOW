@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   CircleAlert,
   Download,
+  ExternalLink,
   LoaderCircle,
   Mic,
   Play,
@@ -79,6 +80,14 @@ const tutorMoods: Array<{ id: TutorMood; label: string; description: string; ins
   { id: "playful", label: "ساخر بلطف", description: "مزاح خفيف من غير إحراج.", instruction: "استخدم دعابة مصرية خفيفة وذكية ولمسة سخرية محببة عند الملاءمة، من دون إهانة المتعلم أو التقليل منه. اجعل التصحيح واضحًا والاحترام حاضرًا دائمًا.", greeting: "يلا نلمّع الإنجليزي ده من غير دراما!" },
   { id: "calm", label: "هادئ", description: "إيقاع هادئ وملاحظات مطمئنة.", instruction: "كن هادئًا ومطمئنًا، استخدم لغة بسيطة ومتزنة، وقدّم خطوة واحدة واضحة في كل مرة.", greeting: "براحتك، خُد وقتك وفكّر." },
   { id: "focused", label: "مدرّب حازم", description: "مباشر ودقيق مع احترام.", instruction: "كن مدربًا حازمًا ومباشرًا، أعطِ ملاحظات دقيقة وعملية، من دون قسوة أو إحباط.", greeting: "جاهز؟ خلّينا نشتغل على إجابة قوية." },
+];
+
+const FREE_CONVERSATION_PLATFORMS = [
+  { name: "Speak & Improve", url: "https://speakandimprove.com", description: "تدريب محادثة بصوتك وتقويم تدريبي مجاني تجريبي من Cambridge English." },
+  { name: "BBC Learning English", url: "https://www.bbc.co.uk/learningenglish", description: "محادثات ودروس نطق واستماع مجانية بمحتوى منظم ومستمر." },
+  { name: "Tandem", url: "https://www.tandem.net", description: "تبادل لغوي مع متحدثين أصليين؛ الوظائف الأساسية مجانية مع خيار اشتراك اختياري." },
+  { name: "HelloTalk", url: "https://www.hellotalk.com", description: "تدريب محادثة ودردشة لغوية مع مجتمع عالمي؛ الميزات الأساسية متاحة مجانًا." },
+  { name: "ESL Conversation Questions", url: "https://conversationstarters.com/esl-conversation-questions", description: "بطاقات نقاش مجانية لإعداد جلسات المحادثة بالإنجليزية والعربية." },
 ];
 
 const PIPER_VOICES: Record<VoiceLanguage, { label: string; size: string; sample: string }> = {
@@ -295,7 +304,7 @@ export default function SpeakingTrainer({ onOpenProviders }: { onOpenProviders: 
       const response = await apiFetch(`${API_BASE}/api/speech/synthesize`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ language, text: text.slice(0, 5000) }),
+        body: JSON.stringify({ language, text: text.slice(0, 5000), engine: "auto" }),
       });
       if (!response.ok) {
         let message = `تعذّر توليد الصوت (${response.status}).`;
@@ -751,6 +760,17 @@ export default function SpeakingTrainer({ onOpenProviders }: { onOpenProviders: 
         </div>
       </section>
 
+      <section className="speaking-free-platforms" aria-label="مواقع تدريب المحادثة المجانية">
+        <div><strong>مواقع تدريب محادثة مجانية ومهنية</strong><small>روابط خارجية موثوقة؛ تتبع المواقع شروط كل خدمة.</small></div>
+        <div className="speaking-platform-grid">
+          {FREE_CONVERSATION_PLATFORMS.map((platform) => (
+            <a href={platform.url} target="_blank" rel="noreferrer" key={platform.name}>
+              <span><strong>{platform.name}</strong><ExternalLink size={13} /></span>
+              <small>{platform.description}</small>
+            </a>
+          ))}
+        </div>
+      </section>
       <nav className="speaking-parts" aria-label="أجزاء اختبار المحادثة">
         {practiceParts.map((item, index) => (
           <button type="button" key={item.title} className={index === partIndex ? "active" : ""} onClick={() => changePart(index)}>

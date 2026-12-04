@@ -1,23 +1,43 @@
 import { useEffect, useRef, useState } from "react";
-import { Clapperboard, Code2, ExternalLink, Headphones, ImagePlus, LoaderCircle, Mic, Search, Sparkles, Square, Trash2, Upload, Video, WandSparkles } from "lucide-react";
+import { Clapperboard, Code2, ExternalLink, Headphones, ImagePlus, LoaderCircle, Mic, Search, Shapes, Sparkles, Square, Trash2, Upload, Video, WandSparkles } from "lucide-react";
 import { API_BASE, apiFetch, deliverArtifactToTelegram, sanitizeArtifactFilename } from "./api";
 import "./MotionGraphicsStudio.css";
-import { repairInvalidLines, type LineRepairIssue } from "./lineRepair";
-import { requestLineRepair } from "./lineRepairApi";
 import { useLanguage, translate } from "./localization";
 import {
   formatW2MProject,
   parseW2MProject,
   validateOpenFilmProject as validateProject,
-  W2MCompileError,
   type OpenFilmProject,
 } from "./motionW2M";
 
 const AI_IDLE_TIMEOUT_MS = 120_000;
-const MAX_AUTOMATIC_W2M_REPAIRS = 2;
+const MAX_AUTOMATIC_ENVELOPE_REPAIRS = 2;
+
+function motionEnvelopeRepairPrompt(diagnostics: string, source: string, originalInstructions = ""): string {
+  return `The complete START/HTML/END envelope below failed project validation. Repair every diagnostic and return the entire corrected envelope only:
+START
+HTML film.html BEGIN
+...complete film.html...
+HTML film.html END
+HTML scene-01.html BEGIN
+...complete scene HTML...
+HTML scene-01.html END
+END
+Do not output metadata commands, JSON, prose, code fences, or explanatory text. Preserve valid HTML and put all animation inside window.film.frame(t).
+\n\nVALIDATION DIAGNOSTICS:\n${diagnostics}\n\nORIGINAL DESIGN AND OPENFILM REQUIREMENTS:\n${originalInstructions}\n\nSOURCE TO REPAIR:\n${source}`;}
 
 type Provider = { id: string; name: string; model: string; is_default: boolean };
-type ImageAsset = { id: string; title: string; thumbnail: string; sourceUrl: string; credit: string; license: string };
+type MotionIcon = {
+  id: string;
+  title: string;
+  collection: string;
+  author: string;
+  license: string;
+  licenseUrl: string;
+  sourceUrl: string;
+  svg: string;
+  searchQuery?: string;
+};
 type ImageRepairReport = { repaired: Array<{ title: string; license: string }>; missing: Array<{ source: string; reason?: string }> };
 type SavedProject = { project_id: string; title: string };
 type PendingContinuation = {
@@ -26,7 +46,10 @@ type PendingContinuation = {
   reply: string;
   attempt: number;
   images: string[];
+  repairPrompt?: string;
+  repairing?: boolean;
 };
+
 type AiResponseLog = { attempt: number; status: string; reply: string; error?: string };
 type Voiceover = { file: File; url: string; duration: number };
 type VideoReference = {
@@ -41,6 +64,58 @@ type ImageInputSupport = "yes" | "no" | "unknown";
 type ProductionType = "cartoon" | "tutorial" | "story" | "advertisement";
 type MotionAspectRatio = "16:9" | "9:16" | "1:1";
 type CharacterReference = { id: string; name: string; dataUrl: string };
+type HtmlMotionElement = {
+  id: string;
+  category: "خلفيات" | "عنوان" | "بطاقات" | "أشكال" | "شخصيات" | "انتقالات";
+  name: string;
+  description: string;
+  html: string;
+};
+
+const HTML_MOTION_LIBRARY: HtmlMotionElement[] = [
+  {
+    id: "html-gradient-grid",
+    category: "خلفيات",
+    name: "شبكة تدرج أنيقة",
+    description: "خلفية 16:9 مع شبكة خفيفة وتدرج سينمائي.",
+    html: `<div id="motion-grid-bg" style="position:absolute;inset:0;background:radial-gradient(circle at 75% 20%,#6d5dfc55,transparent 28%),linear-gradient(135deg,#080c1a,#1a1640);overflow:hidden"><div id="grid-lines" style="position:absolute;inset:-20%;opacity:.22;background-image:linear-gradient(#ffffff22 1px,transparent 1px),linear-gradient(90deg,#ffffff22 1px,transparent 1px);background-size:64px 64px"></div></div>`,
+  },
+  {
+    id: "html-title-center",
+    category: "عنوان",
+    name: "عنوان مركزي متدرج",
+    description: "عنوان كبير وخط داعم مع بطانة سوداء شفافة.",
+    html: `<div id="title-card" style="position:absolute;left:12%;right:12%;top:38%;text-align:center"><div id="title-kicker" style="font-size:24px;letter-spacing:.22em;color:#b9b2ff">TASKFLOW MOTION</div><h1 id="title-main" style="margin:12px 0;font-size:72px;line-height:1.05;color:#fff">عنوان المشهد</h1><p id="title-sub" style="font-size:28px;color:#d7d7e8">شرح قصير وواضح</p></div>`,
+  },
+  {
+    id: "html-info-card",
+    category: "بطاقات",
+    name: "بطاقة معلومة زجاجية",
+    description: "بطاقة زجاجية جاهزة لبيانات وخطوات داخل المشهد.",
+    html: `<article id="glass-card" style="position:absolute;left:8%;top:20%;width:min(520px,38%);padding:28px;border:1px solid #ffffff33;border-radius:24px;background:#101524cc;box-shadow:0 24px 70px #0008;backdrop-filter:blur(16px);color:#fff"><small id="card-kicker" style="color:#9de2d5">الخطوة الأولى</small><h2 id="card-title" style="margin:10px 0 8px;font-size:38px">عنوان البطاقة</h2><p id="card-text" style="margin:0;color:#d8dbea;line-height:1.7">أضف وصفًا واضحًا ومباشرًا هنا.</p></article>`,
+  },
+  {
+    id: "html-steps-row",
+    category: "أشكال",
+    name: "صف خطوات",
+    description: "خطوة أو أكثر بمرور بصري متتابع.",
+    html: `<div id="steps-row" style="position:absolute;left:8%;right:8%;bottom:12%;display:flex;gap:18px"><div id="step-1" style="flex:1;padding:18px;border-radius:16px;background:#77d8c6;color:#071711"><b>01</b><span style="display:block;margin-top:7px">ابدأ</span></div><div id="step-2" style="flex:1;padding:18px;border-radius:16px;background:#6e62dc;color:#fff"><b>02</b><span style="display:block;margin-top:7px">نفّذ</span></div><div id="step-3" style="flex:1;padding:18px;border-radius:16px;background:#ec6b99;color:#fff"><b>03</b><span style="display:block;margin-top:7px">أنجز</span></div></div>`,
+  },
+  {
+    id: "html-character",
+    category: "شخصيات",
+    name: "شخصية توضيحية أصلية",
+    description: "شخصية SVG قابلة للتحريك بلون وخطوط بسيطة.",
+    html: `<div id="motion-character" style="position:absolute;right:12%;bottom:8%;width:260px;height:420px"><svg viewBox="0 0 260 420" width="260" height="420" aria-label="شخصية توضيحية"><circle cx="130" cy="82" r="48" fill="#f1c7a5"/><path d="M82 145 Q130 110 178 145 L198 300 Q130 334 62 300Z" fill="#8b7cf6"/><circle cx="112" cy="82" r="5" fill="#342843"/><circle cx="148" cy="82" r="5" fill="#342843"/><path d="M112 105 Q130 118 148 105" fill="none" stroke="#342843" stroke-width="5" stroke-linecap="round"/><path d="M76 300 L46 370M184 300 L214 370" stroke="#342843" stroke-width="18" stroke-linecap="round"/></svg></div>`,
+  },
+  {
+    id: "html-slide-transition",
+    category: "انتقالات",
+    name: "شريط انتقال زمني",
+    description: "شريط بداية ونهاية لاستخدامه كانتقال أو تقسيم مشهد.",
+    html: `<div id="motion-transition" style="position:absolute;inset:0;overflow:hidden"><div id="transition-left" style="position:absolute;left:-10%;top:-20%;width:55%;height:140%;background:#7e6ff1;transform:skewX(-12deg)"></div><div id="transition-right" style="position:absolute;right:-10%;bottom:-20%;width:45%;height:140%;background:#ef76a7;transform:skewX(-12deg)"></div><strong id="transition-label" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:56px;color:#fff">انتقال</strong></div>`,
+  },
+];
 
 const CANVAS_DIMENSIONS: Record<MotionAspectRatio, { width: number; height: number }> = {
   "16:9": { width: 1920, height: 1080 },
@@ -111,6 +186,93 @@ function waitForVideoEvent(video: HTMLVideoElement, eventName: "loadedmetadata" 
     video.addEventListener(eventName, onReady, { once: true });
     video.addEventListener("error", onError, { once: true });
   });
+}
+
+function motionPlannerText(data: unknown): string {
+  if (!isRecord(data)) return "";
+  for (const key of ["reply", "message", "content", "output_text"]) {
+    if (typeof data[key] === "string" && data[key].trim()) return data[key].trim();
+  }
+  if (Array.isArray(data.choices) && isRecord(data.choices[0])) {
+    const choice = data.choices[0];
+    if (isRecord(choice.message) && typeof choice.message.content === "string") return choice.message.content.trim();
+    if (typeof choice.text === "string") return choice.text.trim();
+  }
+  return "";
+}
+
+function parseMotionPlannerQueries(text: string): string[] {
+  const normalized = text.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+  const jsonCandidate = normalized.match(/\{[\s\S]*\}|\[[\s\S]*\]/)?.[0];
+  if (jsonCandidate) {
+    try {
+      const parsed: unknown = JSON.parse(jsonCandidate);
+      const values = Array.isArray(parsed)
+        ? parsed
+        : isRecord(parsed)
+          ? Array.isArray(parsed.queries)
+            ? parsed.queries
+            : Array.isArray(parsed.search_queries)
+              ? parsed.search_queries
+              : Array.isArray(parsed.assets)
+                ? parsed.assets.flatMap((asset) =>
+                  isRecord(asset) ? [asset.query, asset.search_query, asset.name] : [],
+                )
+                : []
+          : [];
+      const queries = values.flatMap((value): string[] =>
+        typeof value === "string" ? [value] :
+          isRecord(value) && typeof value.query === "string" ? [value.query] : [],
+      );
+      if (queries.length) return [...new Set(queries.map((query) => query.trim().replace(/\s+/g, " ")).filter((query) => query.length >= 2 && query.length <= 40))].slice(0, 3);
+    } catch {
+      // Some providers wrap valid JSON in prose; plain-text query extraction below handles it.
+    }
+  }
+  return [...new Set(normalized
+    .split(/\r?\n|[,;|]/)
+    .map((query) => query.replace(/^[\s\-*•\d.)"']+|["']+$/g, "").trim().replace(/\s+/g, " "))
+    .filter((query) => query.length >= 2 && query.length <= 40))]
+    .slice(0, 3);
+}
+
+function fallbackMotionIconQueries(brief: string): string[] {
+  const concepts: Array<[RegExp, string]> = [
+    [/(solar|sun|شمسي|الشمس|الشمسية)/i, "sun"],
+    [/(solar panel|panel|ألواح|لوح شمسي|لوح الطاقة)/i, "solar panel"],
+    [/(battery|بطارية|البطارية|بطاريات)/i, "battery"],
+    [/(home|house|منزل|المنزل|بيت|البيت)/i, "house"],
+    [/(electricity|electric|كهرباء|الكهرباء|طاقة|الطاقة)/i, "electricity"],
+    [/(wind|رياح|الرياح)/i, "wind turbine"],
+    [/(water|ماء|المياه|مياه)/i, "water"],
+    [/(car|سيارة|السيارة)/i, "car"],
+    [/(plant|نبات|نباتات|شجرة)/i, "plant"],
+    [/(phone|هاتف|موبايل)/i, "smartphone"],
+    [/(computer|حاسوب|كمبيوتر)/i, "computer"],
+    [/(person|people|شخص|أشخاص|إنسان)/i, "person"],
+  ];
+  return concepts.filter(([pattern]) => pattern.test(brief)).map(([, query]) => query).slice(0, 3);
+}
+
+async function planMotionIconSearches(providerId: string, brief: string, productionType: ProductionType): Promise<string[]> {
+  const response = await apiFetch(`${API_BASE}/api/chat`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      provider_id: providerId,
+      message: `Design brief: ${brief}\nProduction type: ${productionType}\n\nIdentify up to three concrete visual objects or concepts that would benefit from an open-source SVG icon during this design. Return short English search phrases that Iconify can match. Prefer specific scene subjects over generic decoration. Return [] when icons would not improve the design.`,
+      system_prompt: "You are a motion-graphics designer planning visual assets. Return only a JSON object in this exact shape: {\"queries\":[\"short English query\"]}. Use at most 3 distinct queries, each 2-40 characters. Do not include markdown, explanations, or any other keys.",
+      temperature: 0.1,
+      max_tokens: 180,
+    }),
+  });
+  const data: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    const detail = isRecord(data) && typeof data.detail === "string" ? data.detail : "";
+    throw new Error(detail || `تعذر على مزوّد AI تخطيط البحث عن العناصر (HTTP ${response.status}).`);
+  }
+  const plannerText = motionPlannerText(data);
+  return parseMotionPlannerQueries(plannerText);
 }
 
 async function extractVideoReference(file: File): Promise<VideoReference> {
@@ -211,7 +373,7 @@ window.film={duration:${duration},width:${width},height:${height},frame(t){intro
 function projectPrompt(
   brief: string,
   current: OpenFilmProject | null,
-  assets: ImageAsset[],
+  icons: MotionIcon[],
   voiceoverDuration?: number,
   audioAnalysis?: AudioAnalysis,
   videoReference?: VideoReference,
@@ -222,48 +384,94 @@ function projectPrompt(
   frameRate = 30,
   requestedDuration = 30,
   durationCustomized = false,
+  htmlElements: HtmlMotionElement[] = [],
 ) {
-  const mediaList = assets.map((asset) => ({
-    title: asset.title,
-    url: `${API_BASE}/api/images/embed?url=${encodeURIComponent(asset.thumbnail)}`,
-    source: asset.sourceUrl,
-    credit: asset.credit,
-    license: asset.license,
+  const iconList = icons.map((icon) => ({
+    id: icon.id,
+    title: icon.title,
+    collection: icon.collection,
+    author: icon.author,
+    license: icon.license,
+    licenseUrl: icon.licenseUrl,
+    source: icon.sourceUrl,
+    searchQuery: icon.searchQuery ?? "",
+    svg: icon.svg,
   }));
   const targetDuration = audioAnalysis?.duration ?? voiceoverDuration ??
     (durationCustomized ? requestedDuration : current?.duration ?? requestedDuration);
-  const targetSceneCount = Math.max(4, Math.min(10, Math.ceil(targetDuration / 18)));
+  const targetSceneCount = targetDuration <= 30
+    ? 3
+    : targetDuration <= 50
+      ? 4
+      : targetDuration <= 120
+        ? 5
+        : 6;
   const { width, height } = CANVAS_DIMENSIONS[aspectRatio];
-  const common = `Act as an award-winning motion-design director and an exacting OpenFilm editor. Create a distinctive, production-ready film for this brief:
+  const sceneDuration = targetDuration > 0 && targetSceneCount > 0
+    ? (targetDuration / targetSceneCount)
+    : 5;
+  const common = `You are an OpenFilm motion-graphics editor. Return exactly this response format:
+START
+HTML film.html BEGIN
+complete film.html HTML document
+HTML film.html END
+HTML scene-01.html BEGIN
+complete scene-01.html HTML document
+HTML scene-01.html END
+repeat for scene-02.html through scene-${String(targetSceneCount).padStart(2, "0")}.html
+END
+
+STRICT RESPONSE RULES:
+- Return no JSON, Markdown fence, title line, explanation, analysis, or extra marker before START or after END.
+- Return every HTML block in full. Never return a patch or ellipsis.
+- Use scene durations that sum to ${targetDuration.toFixed(3)} seconds. Suggested average: ${sceneDuration.toFixed(3)} seconds per scene.
+- film.html must be a complete HTML document with one or more <section> tracks.
+- In film.html, add one <iframe> per scene, for example: <iframe src="scene-01.html#t=0,${sceneDuration.toFixed(3)}"></iframe>. Use sequential local times and no overlapping scenes.
+- film.html is only the OpenFilm edit: never put a <script> in it. Put all executable code in the separate scene pages.
+- Do not add narration, sound, external scripts, CSS keyframes, timers, requestAnimationFrame or autoplay inside a scene. This envelope is only for START/HTML/END.
+
+BRIEF:
 ${brief}
 
-Production format: ${productionType}. ${PRODUCTION_PROMPTS[productionType]}
-Canvas aspect ratio: ${aspectRatio} (${width}x${height}). Design for a ${frameRate} fps playback cadence; the user may need to select the same frame rate in OpenFilm's playback/export controls.
-OpenFilm is the actual editor and timeline, not a preview wrapper. Use the strict W2M/2 language below, not JSON. Metadata and block delimiters are grammar; keep each on its own line. Write raw HTML only between its matching HTML BEGIN/END lines. Never put a W2M control line inside HTML.
-W2M/2
-DO PROJECT
-TITLE "concise project title"
-CANVAS ${width}x${height}
-DURATION ${targetDuration.toFixed(3)}s
-SCENES ${targetSceneCount}
-DO FILM
-HTML film.html BEGIN
-complete OpenFilm film.html source, raw HTML
-HTML film.html END
-END FILM
-DO SCENE scene-01.html
-DURATION 18.000s
-HTML scene-01.html BEGIN
-complete standalone scene HTML source, raw HTML
-HTML scene-01.html END
-END SCENE
-Repeat the DO SCENE block for every scene, then write END PROJECT and END W2M. TITLE is a JSON-quoted string. Use exact sequential filenames scene-01.html through scene-${String(targetSceneCount).padStart(2, "0")}.html, declare the matching count in SCENES, and use one scene page per block.
-Create exactly ${targetSceneCount} separately editable scene pages named scene-01.html, scene-02.html, etc. Their durations must add up to the complete audio/project duration. Within every scene, choreograph three or more purposeful time-based visual beats; avoid holding one composition unchanged for more than six seconds unless deliberately honoring a narration pause. Use the brief's chronology and supplied reference frames to choose relevant, specific visuals, vary framing and scale, and keep the story moving. Never insert unrelated objects or generic filler. Keep scene source compact and minified to fit the complete editable film in one response. film_html must use valid OpenFilm tracks: one or more <section> elements containing <iframe src="scene-NN.html#t=0,DURATION" at="START"></iframe>, with sequential at times and no overlaps on a track. Put image, video and sound clips on appropriate separate tracks. The viewport is ${width}x${height}. Each page must be a complete standalone HTML document and implement window.film={duration:SECONDS,width:${width},height:${height},ready:Promise...,frame(t){...}}.
-Design a clear visual arc with a striking opening, varied purposeful shots, smooth scene transitions and a memorable ending. Make each scene feel art-directed: strong composition and hierarchy, considered negative space, sophisticated typography, layered depth, rich but controlled color, fine texture, lighting and detail. Favor editorial layouts and specific visual storytelling over centered text cards or generic gradients. For illustrated explainers, build original, scene-specific vector artwork with inline SVG/CSS, vivid chapter color, meaningful diagrams, timelines, device silhouettes, and subtle lighting rather than emoji or generic placeholder shapes. Do not repeat the same composition from scene to scene.
-When the image catalog is provided, use relevant real photographs from it in the film. Copy each chosen image URL exactly into the scene HTML and preserve its descriptive alt text. Never invent image URLs or filenames, never reference an unprovided assets/* path, and never leave an <img> without a valid supplied URL. If no suitable catalog image is available, create an intentional vector/CSS illustration rather than a broken image placeholder. Keep image subjects large enough to read clearly and integrate them into the composition.
-Every visible DOM layer must be individually editable and have a descriptive id. window.film.frame(t) must be deterministic and set the complete visual state for that exact time. Do not use CSS animation/keyframes, transitions, timers, requestAnimationFrame, random values, autoplay, external scripts or libraries; calculate motion directly from t. Keep scene source self-contained. Do not draw captions or transcript text. Put all sound in film.html tracks, not inside scene pages. The scene durations must sum to the full project/audio duration, within 0.1 seconds. HTML blocks must be complete documents with the exact matching HTML BEGIN/END names. Output the complete W2M/2 program only.`;
-  const mediaContext = mediaList.length
-    ? `\n\nVerified Wikimedia image catalog. These URLs are available through this computer's local image proxy. Use the exact URL verbatim for each photo you include; do not replace it with a guessed filename or a different URL. On every catalog image <img>, preserve its source, credit, and license in data-commons-source, data-commons-credit, and data-commons-license attributes:\n${JSON.stringify(mediaList)}`
+Production: ${productionType}. ${PRODUCTION_PROMPTS[productionType]}
+Canvas: ${width}x${height}; aspect ratio ${aspectRatio}; target playback frame rate ${frameRate} fps.
+Create exactly ${targetSceneCount} complete, separately editable scene pages named scene-01.html through scene-${String(targetSceneCount).padStart(2, "0")}.html.
+
+SCENE HTML RULES:
+- Each scene is a complete standalone HTML document with <!doctype html>, <head>, <meta charset="utf-8">, <style> and <body>.
+- Set window.film={duration:${sceneDuration.toFixed(3)},width:${width},height:${height},frame(t){...}}. The duration is the scene duration, and t is the local scene time from 0 to that duration.
+- Divide each scene into 3-5 visible time steps inside frame(t): opening, reveal, main action, supporting text/detail, and closing/transition.
+- Assign window.film exactly once per scene. frame(t) must be deterministic and idempotent: the same t must draw exactly the same scene even after any other t was drawn first.
+- On every frame(t) call, set every animated element's full state (opacity, transform, position, text, and visibility) directly from t, including before, between, and after its animation phases. Do not update only the element for the current phase.
+- Never accumulate changes, read the current/computed style as an animation starting point, use +=/-=, timers, random values, transitions, CSS keyframes, or depend on a previous frame. Use explicit formulas such as opacity=Math.max(0,Math.min(1,(t-start)/duration)).
+- The scene background and overall composition must already be visible at local time t=0; do not begin with a blank or black frame while every layer fades in.
+- Use all DOM states directly from t. Every important element needs a descriptive id.
+- Use original SVG/CSS/vector artwork, clear typography, strong composition, readable hierarchy and consistent character traits.
+- Art direction quality gate: make every shot feel like a finished motion-design frame, not a wireframe or placeholder. Use a deliberate palette, layered background, foreground/midground separation, one clear focal subject, balanced negative space, precise alignment, and readable Arabic/English typography where the brief needs text. Build at least three substantial, subject-specific visual layers per scene. Avoid flat full-screen color with tiny isolated shapes, generic rectangles standing in for real objects, repeated layouts, and empty compositions.
+- Give each scene a clear visual beginning, reveal, action, and resolved ending. Animate the focal artwork and supporting details with purposeful movement; keep the main subject large enough to read at the requested canvas size.
+- Do not repeat the same scene composition. Vary shot scale and scene transitions.
+- Do not draw captions or transcript text unless explicitly requested.
+- If no selected icon fits, create an original CSS/SVG illustration instead of referencing external media.
+
+ICON RULES:
+- The supplied Iconify assets were researched automatically for this design, in addition to any assets selected by the user.
+- Use one supplied asset for each listed searchQuery in the scene that communicates that concept. Do not ignore a relevant supplied asset or substitute a plain rectangle for it.
+- Use Iconify icons only as inline SVG; never reference an external icon URL.
+- Preserve the supplied icon path data and add data-iconify and data-license attributes to its <svg>. Give each root icon a valid viewBox and explicit numeric width and height attributes of at least 120 pixels; never leave an icon at the default 1em size.
+- Add a short HTML comment beside each used icon with its collection, author, license, and source URL.
+- Never invent remote image or icon URLs.
+
+TIMELINE RULES:
+- The film timeline must cover the complete ${targetDuration.toFixed(3)}-second duration with no gap or overlap.
+- Scene durations must sum to ${targetDuration.toFixed(3)} seconds within 0.1 second.
+- Use one section for the scene track unless separate media/sound tracks are required.
+
+FAIL-SAFE:
+- If a detail is uncertain, still return a complete valid START/HTML/END envelope.
+- Never stop before END.
+- Never output incomplete HTML blocks or prose inside HTML blocks.`;
+  const iconContext = iconList.length
+    ? `\n\nREQUIRED ICONIFY ASSETS — each searchQuery is a visual need discovered for this brief. Reuse an asset for every need that appears in the storyboard. Preserve its exact inline svg markup, add data-iconify="<exact id>" and data-license="<exact license>" on its root <svg>, and include the adjacent attribution comment. Never redraw a supplied real-world object as a placeholder rectangle when its matching SVG is provided:\n${iconList.map((icon) => `SEARCH NEED: ${icon.searchQuery}\nASSET: ${JSON.stringify(icon)}`).join("\n\n")}`
     : "";
   const referenceContext = videoReference
     ? `\n\nThe user's visual reference "${videoReference.fileName}" is ${videoReference.duration.toFixed(1)} seconds long. ${videoReference.visualDescriptions.length
@@ -278,9 +486,15 @@ Every visible DOM layer must be individually editable and have a descriptive id.
   const audioContext = audioAnalysis?.has_voiceover
     ? `\n\nLocal voiceover timing analysis: audio duration ${audioAnalysis.duration?.toFixed(2) ?? voiceoverDuration?.toFixed(2) ?? "unknown"} seconds. Detected low-volume intervals (seconds): ${JSON.stringify(audioAnalysis.quiet_spans)}. The audio itself is not included in this AI request. Use the supplied intervals as concrete editing cues: place a scene transition, visual hold, or clear beat near meaningful pauses without cutting off narration; group adjacent pauses instead of making awkward rapid cuts. These are acoustic silence estimates, not speech recognition; background music can mask spoken pauses. Preserve the full audio duration exactly.`
     : "";
-  const instructions = `${common}${mediaContext}${referenceContext}${characterContext}${audioContext}`;
+  const htmlLibraryContext = htmlElements.length
+    ? `\n\nPRIMARY HTML MOTION-LIBRARY ELEMENTS — copy structure and ids where relevant:\n${htmlElements.map((element) => `<!-- ${element.category}: ${element.name} -->\n${element.html}`).join("\n\n")}`
+    : "";
+  const libraryRule = htmlElements.length
+    ? "\n\nLIBRARY PRIORITY: selected HTML elements and Iconify SVGs are the primary visual components. Prefer original inline HTML/CSS/SVG over external media."
+    : "\n\nLIBRARY RULE: use selected Iconify SVGs where appropriate; otherwise prefer original inline HTML/CSS/SVG. Do not fetch or link external media.";
+  const instructions = `${common}${iconContext}${referenceContext}${characterContext}${audioContext}${htmlLibraryContext}${libraryRule}`;
   if (!current) return `${instructions}\n\nThis is a new project. Design it from scratch with a coherent visual story and useful separate OpenFilm shots.`;
-  return `${instructions}\n\nThis is an EDIT of the project already open in OpenFilm. Apply the requested change to the actual existing project. Preserve unrelated scenes, content, timings, scene filenames, track order, clip IDs, and any audio tracks. Return the complete updated project as W2M/2, not a proposal or a new unrelated film.\n\nCurrent OpenFilm project source in W2M/2:\n${formatW2MProject(current)}`;
+  return `${instructions}\n\nThis is an EDIT of the project already open in OpenFilm. Apply the requested change to the actual existing project. Preserve unrelated scenes, content, timings, scene filenames, track order, clip IDs, and any audio tracks. Return only START, matching HTML BEGIN/END blocks, and END.\n\nCurrent OpenFilm project envelope:\n${formatW2MProject(current)}`;
 }
 
 async function fetchProject(projectId: string): Promise<OpenFilmProject> {
@@ -292,30 +506,96 @@ async function fetchProject(projectId: string): Promise<OpenFilmProject> {
   return validateProject(data);
 }
 
-async function searchImageAssets(query: string): Promise<ImageAsset[]> {
-  const response = await apiFetch(`${API_BASE}/api/images/search?query=${encodeURIComponent(query)}&limit=12`);
-  const data: unknown = await response.json();
-  if (!response.ok || !isRecord(data) || !isRecord(data.query) || !isRecord(data.query.pages)) {
-    throw new Error("تعذر البحث في مكتبة Wikimedia Commons.");
+async function searchMotionIcons(query: string, limit = 12): Promise<MotionIcon[]> {
+  const response = await apiFetch(`${API_BASE}/api/motion/icons/search?query=${encodeURIComponent(query)}&limit=${limit}`);
+  const data: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    const detail = isRecord(data) && typeof data.detail === "string" ? data.detail : "";
+    if (response.status === 401) {
+      throw new Error("انتهت جلسة الدخول أو أن خادم API لم يُحدّث. أعد تسجيل الدخول أو أعد تشغيل TaskFlow.");
+    }
+    throw new Error(detail
+      ? `تعذر البحث في Iconify (HTTP ${response.status}): ${detail}`
+      : `تعذر البحث في مكتبة Iconify (HTTP ${response.status}).`);
   }
-  return Object.values(data.query.pages).flatMap((page): ImageAsset[] => {
-    if (!isRecord(page) || !Array.isArray(page.imageinfo) || !isRecord(page.imageinfo[0])) return [];
-    const info = page.imageinfo[0];
-    if (typeof info.thumburl !== "string" || typeof info.descriptionurl !== "string") return [];
-    const metadata = isRecord(info.extmetadata) ? info.extmetadata : {};
-    const metadataValue = (key: string) => {
-      const item = metadata[key];
-      return isRecord(item) && typeof item.value === "string" ? item.value.replace(/<[^>]*>/g, "").trim().slice(0, 180) : "";
-    };
+  if (!isRecord(data) || !Array.isArray(data.results)) {
+    throw new Error("استجابة مكتبة Iconify غير صالحة؛ أعد تشغيل خادم TaskFlow ثم حاول مجددًا.");
+  }
+  return data.results.flatMap((item): MotionIcon[] => {
+    if (!isRecord(item) || typeof item.id !== "string" || typeof item.title !== "string" ||
+      typeof item.collection !== "string" || typeof item.author !== "string" ||
+      typeof item.license !== "string" || typeof item.licenseUrl !== "string" ||
+      typeof item.sourceUrl !== "string" || typeof item.svg !== "string") return [];
     return [{
-      id: typeof page.pageid === "number" ? String(page.pageid) : info.descriptionurl,
-      title: typeof page.title === "string" ? page.title.replace(/^File:/, "") : "Wikimedia Commons image",
-      thumbnail: info.thumburl,
-      sourceUrl: info.descriptionurl,
-      credit: metadataValue("Artist"),
-      license: metadataValue("LicenseShortName"),
+      id: item.id,
+      title: item.title,
+      collection: item.collection,
+      author: item.author,
+      license: item.license,
+      licenseUrl: item.licenseUrl,
+      sourceUrl: item.sourceUrl,
+      svg: item.svg,
     }];
   });
+}
+
+function motionIconUsageDiagnostics(project: OpenFilmProject, icons: MotionIcon[]): string[] {
+  const requirements = new Map<string, Set<string>>();
+  for (const icon of icons) {
+    if (!icon.searchQuery) continue;
+    const ids = requirements.get(icon.searchQuery) ?? new Set<string>();
+    ids.add(icon.id);
+    requirements.set(icon.searchQuery, ids);
+  }
+  if (!requirements.size) return [];
+
+  const sceneMarkup = project.scenes.map((scene) => scene.html).join("\n");
+  const used = new Set<string>();
+  const undersized = new Set<string>();
+  const missingViewBox = new Set<string>();
+  const dimension = (tag: string, name: "width" | "height"): number => {
+    const attribute = tag.match(new RegExp(`\\b${name}\\s*=\\s*(["'])(.*?)\\1`, "i"))?.[2];
+    const styled = tag.match(/\bstyle\s*=\s*(["'])(.*?)\1/i)?.[2]
+      .match(new RegExp(`(?:^|;)\\s*${name}\\s*:\\s*([^;]+)`, "i"))?.[1];
+    const value = attribute ?? styled;
+    if (!value) return 0;
+    const numeric = /^(\d+(?:\.\d+)?)(?:px)?$/i.exec(value.trim());
+    return numeric ? Number(numeric[1]) : 0;
+  };
+  for (const match of sceneMarkup.matchAll(/<svg\b[^>]*>/gi)) {
+    const id = match[0].match(/\bdata-iconify\s*=\s*(["'])(.*?)\1/i)?.[2];
+    const license = match[0].match(/\bdata-license\s*=\s*(["'])(.*?)\1/i)?.[2];
+    if (!id || !license) continue;
+    if (!/\bviewBox\s*=/i.test(match[0])) {
+      missingViewBox.add(id);
+      continue;
+    }
+    if (dimension(match[0], "width") < 120 || dimension(match[0], "height") < 120) {
+      undersized.add(id);
+      continue;
+    }
+    used.add(id);
+  }
+
+  const missing = [...requirements]
+    .filter(([, ids]) => ![...ids].some((id) => used.has(id)))
+    .map(([query]) => query);
+  const diagnostics = missing.length
+    ? [`Iconify assets were found but not visibly used for these planned visual needs: ${missing.join(", ")}. Add the exact supplied SVG to the matching scene, set numeric width and height attributes of at least 120 pixels, and preserve its data-iconify and data-license attributes plus attribution. Do not replace it with a colored rectangle.`]
+    : [];
+  if (undersized.size) {
+    const unusable = [...undersized].filter((id) => !used.has(id));
+    if (unusable.length) {
+      diagnostics.push(`These Iconify SVGs are too small or have no explicit render size: ${unusable.join(", ")}. Set width and height attributes in pixels, each at least 120, so the artwork is visible at full canvas size.`);
+    }
+  }
+  if (missingViewBox.size) {
+    const unusable = [...missingViewBox].filter((id) => !used.has(id));
+    if (unusable.length) {
+      diagnostics.push(`These Iconify SVGs are missing their viewBox and cannot scale reliably: ${unusable.join(", ")}. Preserve the supplied viewBox on each SVG root.`);
+    }
+  }
+  return diagnostics;
 }
 
 export default function MotionGraphicsStudio({
@@ -355,15 +635,36 @@ export default function MotionGraphicsStudio({
   const [videoReference, setVideoReference] = useState<VideoReference | null>(null);
   const [processingVideoReference, setProcessingVideoReference] = useState(false);
   const [providerImageSupportByModel, setProviderImageSupportByModel] = useState<Record<string, ImageInputSupport>>({});
-  const [imageQuery, setImageQuery] = useState("");
-  const [imageAssets, setImageAssets] = useState<ImageAsset[]>([]);
+  const [iconQuery, setIconQuery] = useState("");
+  const [iconAssets, setIconAssets] = useState<MotionIcon[]>([]);
+  const [selectedIcons, setSelectedIcons] = useState<MotionIcon[]>([]);
+  const [selectedHtmlElements, setSelectedHtmlElements] = useState<HtmlMotionElement[]>([]);
+  const [htmlLibraryQuery, setHtmlLibraryQuery] = useState("");
   const [aiResponses, setAiResponses] = useState<AiResponseLog[]>([]);
   const [combinedReply, setCombinedReply] = useState("");
   const [pendingContinuation, setPendingContinuation] = useState<PendingContinuation | null>(null);
   const [generating, setGenerating] = useState(false);
   const [openingEditor, setOpeningEditor] = useState(false);
   const [repairingImages, setRepairingImages] = useState(false);
-  const [searchingImages, setSearchingImages] = useState(false);
+  const [searchingIcons, setSearchingIcons] = useState(false);
+
+  function toggleMotionIcon(icon: MotionIcon) {
+    setSelectedIcons((current) => {
+      const exists = current.some((item) => item.id === icon.id);
+      return exists
+        ? current.filter((item) => item.id !== icon.id)
+        : [...current, icon].slice(0, 12);
+    });
+  }
+
+  function toggleHtmlMotionElement(element: HtmlMotionElement) {
+    setSelectedHtmlElements((current) => {
+      const exists = current.some((item) => item.id === element.id);
+      return exists
+        ? current.filter((item) => item.id !== element.id)
+        : [...current, element].slice(0, 12);
+    });
+  }
   const [progress, setProgress] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -646,19 +947,19 @@ export default function MotionGraphicsStudio({
     };
   }
 
-  async function searchImages() {
-    const query = imageQuery.trim();
-    if (query.length < 2 || searchingImages) return;
-    setSearchingImages(true);
+  async function searchIcons() {
+    const query = iconQuery.trim();
+    if (query.length < 2 || searchingIcons) return;
+    setSearchingIcons(true);
     setError("");
     try {
-      const assets = await searchImageAssets(query);
-      setImageAssets(assets);
-      if (!assets.length) setNotice("لم يُعثر على صور؛ جرّب عبارة بحث أخرى.");
+      const assets = await searchMotionIcons(query);
+      setIconAssets(assets);
+      if (!assets.length) setNotice("لم يُعثر على أيقونات مطابقة في Iconify؛ جرّب عبارة بحث أخرى.");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "تعذر البحث عن الصور.");
+      setError(reason instanceof Error ? reason.message : "تعذر البحث في مكتبة Iconify المفتوحة.");
     } finally {
-      setSearchingImages(false);
+      setSearchingIcons(false);
     }
   }
 
@@ -713,18 +1014,24 @@ export default function MotionGraphicsStudio({
       setAiResponses([]);
       setCombinedReply("");
       setPendingContinuation(null);
+    } else if (continuation.repairPrompt && !continuation.repairing) {
+      setCombinedReply("");
     }
 
     let attempt = continuation?.attempt ?? 0;
-    let fullReply = continuation?.reply ?? "";
+    let fullReply = continuation?.repairPrompt && !continuation.repairing ? "" : continuation?.reply ?? "";
     let attemptReply = "";
+    let locallyRepairable = false;
     let automaticRepairCount = 0;
     const requestProviderId = continuation?.providerId ?? providerId;
     let activeProjectId = projectId;
-    let message = continuation?.message ?? "";
+    let message = continuation?.repairPrompt ?? continuation?.message ?? "";
+    let repairPrompt = continuation?.repairPrompt;
     let compileFailure: string | null = null;
+    let assetResearchSummary = "";
     const attachReferenceImages = providerImageSupport !== "no";
     let characterDescriptions: string[] = [];
+    let iconsForPrompt = selectedIcons;
     let requestImages = continuation?.images ?? (attachReferenceImages
       ? [...characterReferences.map((reference) => reference.dataUrl), ...(videoReference?.frames ?? [])].slice(0, 3)
       : []);
@@ -732,6 +1039,15 @@ export default function MotionGraphicsStudio({
       setAiResponses((current) => current.map((entry) => entry.attempt === number ? { ...entry, ...patch } : entry));
     };
 
+    if (continuation?.repairPrompt && !continuation.repairing) {
+      try {
+        parseW2MProject(continuation.reply);
+        fullReply = continuation.reply;
+        locallyRepairable = true;
+      } catch {
+        // Keep the compiler-guided provider repair for programs that remain invalid.
+      }
+    }
     try {
       setProgress("يفتح مشروع OpenFilm الحقيقي ويقرأ نسخته الحالية...");
       if (characterReferences.length && !attachReferenceImages) {
@@ -751,10 +1067,49 @@ export default function MotionGraphicsStudio({
       setProject(requestProject);
       setProgress("يحلل مستوى صوت الفويس أوفر محليًا لتحديد الفواصل الهادئة...");
       const audioAnalysis = await analyzeVoiceover(activeProjectId);
-      message = continuation?.message ?? projectPrompt(
+      if (!continuation) {
+        setProgress("يفكر الذكاء الاصطناعي في العناصر المناسبة ثم يبحث عنها تلقائيًا في مكتبة الأيقونات...");
+        let plannerFallback = false;
+        let queries: string[] = [];
+        try {
+          queries = await planMotionIconSearches(requestProviderId, editInstruction?.trim() || topic.trim(), productionType);
+        } catch (reason) {
+          plannerFallback = true;
+          console.warn("Motion asset planner failed; falling back to brief-based Iconify searches.", reason);
+        }
+        if (!queries.length) {
+          plannerFallback = true;
+          queries = fallbackMotionIconQueries(editInstruction?.trim() || topic.trim());
+        }
+        if (queries.length) {
+          const results = await Promise.allSettled(queries.map((query) => searchMotionIcons(query, 4)));
+          const found = results.flatMap((result, index) => result.status === "fulfilled"
+            ? result.value.slice(0, 2).map((icon) => ({ ...icon, searchQuery: queries[index] }))
+            : []);
+          const uniqueIcons = [...new Map(found.map((icon) => [icon.id, icon])).values()];
+          iconsForPrompt = [...new Map(
+            [...selectedIcons, ...uniqueIcons].map((icon) => [icon.id, icon]),
+          ).values()].slice(0, 12);
+          const failedQueries = results.flatMap((result, index) => result.status === "rejected" ? [queries[index]] : []);
+          assetResearchSummary = uniqueIcons.length
+            ? `بحث الذكاء الاصطناعي تلقائيًا عن ${queries.join("، ")} ووجد ${uniqueIcons.length} أيقونة؛ سيختار المناسب منها.`
+            : `لم يُعثر على أيقونات مناسبة لـ${queries.join("، ")}؛ سيستخدم الذكاء الاصطناعي رسومات HTML وSVG أصلية.`;
+          if (plannerFallback) {
+            assetResearchSummary = `تم البحث تلقائيًا عن عناصر ${queries.join("، ")} المستنتجة من وصفك${uniqueIcons.length ? ` وإضافة ${uniqueIcons.length} أيقونة للاختيار أثناء التصميم` : ""}.`;
+          }
+          if (failedQueries.length) {
+            assetResearchSummary += ` تعذر البحث عن: ${failedQueries.join("، ")}.`;
+          }
+        } else {
+          assetResearchSummary = plannerFallback
+            ? "تعذر إعداد كلمات بحث تلقائية مناسبة من وصف التصميم؛ يمكن للذكاء الاصطناعي متابعة العمل بعناصر HTML وSVG أصلية."
+            : "راجع الذكاء الاصطناعي التصميم ولم يجد حاجة لأيقونات خارجية؛ سيعتمد على عناصر HTML وSVG الأصلية.";
+        }
+      }
+      message = continuation?.repairPrompt ?? continuation?.message ?? projectPrompt(
         editInstruction?.trim() || topic.trim(),
         project ? requestProject : null,
-        imageAssets,
+        iconsForPrompt,
         voiceover?.duration,
         audioAnalysis,
         videoReference ?? undefined,
@@ -765,18 +1120,22 @@ export default function MotionGraphicsStudio({
         frameRate,
         requestedDuration,
         durationCustomized,
+        selectedHtmlElements,
       );
-      while (true) {
+      const originalInstructions = message;
+      if (!continuation) fullReply = "";
+
+      while (!locallyRepairable) {
         compileFailure = null;
         attempt += 1;
         attemptReply = "";
         setAiResponses((current) => [...current, { attempt, status: "يحرر صفحات OpenFilm...", reply: "" }]);
         const prompt = fullReply
-          ? `Continue this exact W2M/2 document from its last character. Return only the missing suffix; do not repeat its header, restart the project, or duplicate existing HTML. Finish every block and end with END PROJECT followed by END W2M.\n\n${fullReply}`
+          ? `Continue this exact START/HTML/END document from its last character. Return only the missing suffix; do not repeat START or existing HTML blocks. Finish every HTML block and end with END.\n\n${fullReply}`
           : message;
         setProgress(attempt === 1
-          ? "الذكاء الاصطناعي يبني صفحات المشاهد الأصلية داخل مشروع OpenFilm..."
-          : "الذكاء الاصطناعي يكمل حزمة المشروع من موضع التوقف...");
+          ? repairPrompt ? "الذكاء الاصطناعي يصلح أخطاء بنية START/HTML/END وفق التشخيص..." : "الذكاء الاصطناعي يبني صفحات المشاهد الأصلية داخل مشروع OpenFilm..."
+          : repairPrompt ? "الذكاء الاصطناعي يكمل إصلاح HTML والTimeline..." : "الذكاء الاصطناعي يكمل حزمة المشروع من موضع التوقف...");
         const controller = new AbortController();
         const sendPrompt = (messageText: string, images: string[]) => apiFetch(`${API_BASE}/api/chat/stream`, {
           method: "POST",
@@ -786,9 +1145,9 @@ export default function MotionGraphicsStudio({
             provider_id: requestProviderId,
             message: messageText,
             images,
-            system_prompt: `You are a senior motion-graphics director and OpenFilm project editor. Treat W2M/2 as a strict programming language with a fixed grammar. ${requestImages.length
+            system_prompt: `You are a senior motion-graphics director and OpenFilm project editor. Return only START, matching HTML BEGIN/END blocks, and END; never output metadata commands. ${requestImages.length
               ? "Study attached reference frames as visual direction, not content to copy."
-              : "Use any local Florence-2 frame descriptions in the message as visual direction."} Create original, highly art-directed scenes directly in the supplied OpenFilm project, follow its timeline and window.film.frame(t) protocol exactly, use local low-volume voiceover timing notes to pace visual beats, and return only a complete W2M/2 program.`,
+              : "Use any local Florence-2 frame descriptions in the message as visual direction."} Syntax is strict: START must be the first line, then HTML film.html BEGIN and one complete film.html document, then HTML film.html END, then HTML scene-01.html BEGIN and one complete scene document, repeat for all scenes, then END. Never add metadata commands, JSON, prose, code fences or text outside HTML blocks. The scene count and total duration may be inferred from the HTML pages and local timeline; do not invent extra scenes or break the 0.1-second duration tolerance. OpenFilm film.html is a script-free edit containing only track sections and clip elements; all executable animation belongs in scene pages. Every scene must have its full-size background visible at t=0, an immediately legible focal subject and title, distinct subject-specific art direction, and multiple substantive layers rather than a gradient plus tiny shapes. Put supplied Iconify assets in the scene that needs them, with exact path data, data-iconify, data-license, a valid viewBox, and explicit width and height attributes of at least 120 pixels. Use window.film.frame(t) for deterministic animation: each call must set every changing state from t alone, so the same time always renders the same complete frame in any seek order. Never use CSS keyframes, transitions, timers, autoplay, accumulated state or random values. If asked to repair compiler diagnostics, fix the complete envelope and return the entire START/HTML/END response, not a patch or explanation.`,
             temperature: 0.7,
             max_tokens: 12000,
           }),
@@ -888,38 +1247,18 @@ export default function MotionGraphicsStudio({
           throw new Error("توقف رد AI قبل اكتمال ملفات OpenFilm. اضغط «أكمل» لمتابعة الحزمة المحفوظة.");
         }
         try {
-          parseW2MProject(fullReply);
+          const parsedProject = parseW2MProject(fullReply);
+          const assetDiagnostics = motionIconUsageDiagnostics(parsedProject, iconsForPrompt);
+          if (assetDiagnostics.length) throw new Error(assetDiagnostics.join("\n"));
         } catch (reason) {
-          compileFailure = reason instanceof Error ? reason.message : "تعذر ترجمة برنامج W2M.";
-          const diagnostics: LineRepairIssue[] = reason instanceof W2MCompileError
-            ? reason.diagnostics.map(({ code, line, message }) => ({ message: `${code}: ${message}`, lines: [line] }))
-            : [];
-          if (diagnostics.length && automaticRepairCount < MAX_AUTOMATIC_W2M_REPAIRS) {
+          compileFailure = reason instanceof Error ? reason.message : "تعذّر تحويل الرد إلى حزمة HTML صالحة.";
+          if (automaticRepairCount < MAX_AUTOMATIC_ENVELOPE_REPAIRS) {
             automaticRepairCount += 1;
-            setProgress("يصلح أسطر W2M المتأثرة فقط ثم يعيد فحص الحزمة...");
-            const repaired = await repairInvalidLines(
-              fullReply,
-              diagnostics,
-              (repairPrompt) => requestLineRepair(requestProviderId, repairPrompt),
-              (candidate): LineRepairIssue[] => {
-                try {
-                  parseW2MProject(candidate);
-                  return [];
-                } catch (caught) {
-                  if (caught instanceof W2MCompileError) {
-                    return caught.diagnostics.map(({ code, line, message }) => ({
-                      message: `${code}: ${message}`,
-                      lines: [line],
-                    }));
-                  }
-                  return [{ message: caught instanceof Error ? caught.message : "تعذر ترجمة مشروع OpenFilm.", lines: [] }];
-                }
-              },
-            );
-            fullReply = repaired.source;
-            setCombinedReply(fullReply);
-            compileFailure = null;
-            break;
+            repairPrompt = motionEnvelopeRepairPrompt(compileFailure, fullReply, originalInstructions);
+            message = repairPrompt;
+            fullReply = "";
+            setError("");
+            continue;
           }
           throw reason;
         }
@@ -930,8 +1269,10 @@ export default function MotionGraphicsStudio({
       let nextProject: OpenFilmProject;
       try {
         nextProject = parseW2MProject(fullReply);
+        const assetDiagnostics = motionIconUsageDiagnostics(nextProject, iconsForPrompt);
+        if (assetDiagnostics.length) throw new Error(assetDiagnostics.join("\n"));
       } catch (reason) {
-        compileFailure = reason instanceof Error ? reason.message : "تعذر ترجمة برنامج W2M.";
+        compileFailure = reason instanceof Error ? reason.message : "تعذّر تحويل الرد إلى حزمة HTML صالحة.";
         throw reason;
       }
       if (!activeProjectId) throw new Error("لم يتم فتح مشروع OpenFilm لاستقبال التعديلات.");
@@ -939,12 +1280,13 @@ export default function MotionGraphicsStudio({
       setProject(nextProject);
       setPendingContinuation(null);
       setDesignEditPrompt("");
-      setNotice(imageRepairNotice(imageReport, "تم تعديل ملفات المشروع المفتوح؛ OpenFilm يعرض التغييرات مباشرة ويمكنك متابعة التحرير على الـTimeline."));
+      const savedNotice = imageRepairNotice(imageReport, "تم تعديل ملفات المشروع المفتوح؛ OpenFilm يعرض التغييرات مباشرة ويمكنك متابعة التحرير على الـTimeline.");
+      setNotice(assetResearchSummary ? `${savedNotice} ${assetResearchSummary}` : savedNotice);
       try {
         const safeName = sanitizeArtifactFilename(nextProject.title, "openfilm-project");
-        const delivery = await deliverArtifactToTelegram("motion", `${safeName}.w2m`, formatW2MProject(nextProject), "text/plain;charset=utf-8");
+        const delivery = await deliverArtifactToTelegram("motion", `${safeName}.motion.txt`, formatW2MProject(nextProject), "text/plain;charset=utf-8");
         if (delivery.available) setNotice((current) => `${current}${delivery.delivered
-          ? " تم إرسال ملف مشروع W2M/2 إلى بوت تيليجرام."
+          ? " تم إرسال ملف مشروع OpenFilm إلى بوت تيليجرام."
           : ` ${delivery.reason ?? "لم يُرسل الملف إلى تيليجرام."}`}`);
       } catch (reason) {
         setError(`تم تحديث مشروع OpenFilm لكن تعذر إرسال الملف إلى تيليجرام: ${reason instanceof Error ? reason.message : "خطأ غير معروف."}`);
@@ -953,18 +1295,32 @@ export default function MotionGraphicsStudio({
     } catch (reason) {
       const detail = reason instanceof Error ? reason.message : "تعذر تحرير مشروع OpenFilm.";
       setError(detail);
-      if (compileFailure) {
-        setPendingContinuation(null);
-        updateLog(attempt, { status: "لم يُحفظ المشروع؛ تعذر إصلاح الأخطاء بأمان", error: detail });
-      } else if (fullReply.trim()) {
-        setPendingContinuation({
-          providerId: requestProviderId,
-          message,
-          reply: fullReply,
-          attempt,
-          images: requestImages,
-        });
-        updateLog(attempt, { status: "متوقف؛ المشروع محفوظ للمتابعة", error: detail });
+      if (assetResearchSummary) setNotice(assetResearchSummary);
+      if (fullReply.trim() || repairPrompt) {
+        if (compileFailure) {
+          repairPrompt = motionEnvelopeRepairPrompt(compileFailure, fullReply);
+          setPendingContinuation({
+            providerId: requestProviderId,
+            message,
+            reply: fullReply,
+            attempt,
+            images: requestImages,
+            repairPrompt,
+            repairing: false,
+          });
+          updateLog(attempt, { status: "أخطاء تحويل HTML؛ يمكن الإصلاح", error: detail });
+        } else {
+          setPendingContinuation({
+            providerId: requestProviderId,
+            message,
+            reply: fullReply,
+            attempt,
+            images: requestImages,
+            repairPrompt,
+            repairing: Boolean(repairPrompt && attemptReply.trim()),
+          });
+          updateLog(attempt, { status: "متوقف؛ المشروع محفوظ للمتابعة", error: detail });
+        }
       } else if (attempt > 0) {
         updateLog(attempt, { status: "فشل الطلب", error: detail });
       }
@@ -1098,24 +1454,77 @@ export default function MotionGraphicsStudio({
                 ? translate("حلّل Florence-2 اللقطات محليًا. لا يُرفع الفيديو؛ تُرسل الصور الثابتة فقط للمزوّد إذا كان يدعمها.", language)
                 : translate("لا يُرفع الفيديو الكامل؛ تُرسل اللقطات الثابتة للمزوّد عند دعمه للصور.", language)}
           </small>}
-          <div className="motion-assets">
+          <div className="motion-assets motion-html-assets">
             <div className="motion-assets-heading">
-              <strong><ImagePlus size={16} /> {translate("صور مرجعية للمشروع", language)}</strong>
-              <small>{translate("ابحث عن أصول يمكن للمزوّد استخدامها داخل صفحات OpenFilm.", language)}</small>
+              <strong><Shapes size={16} /> مكتبة عناصر HTML للموشن</strong>
+              <small>عناصر HTML جاهزة؛ اخترها ليستخدمها الموديل داخل الصفحات مع SVG من Iconify.</small>
             </div>
-            <form className="motion-image-search" onSubmit={(event) => { event.preventDefault(); void searchImages(); }}>
-              <input value={imageQuery} onChange={(event) => setImageQuery(event.target.value)} placeholder={translate("ابحث عن صور...", language)} aria-label={translate("البحث في مكتبة الصور", language)} />
-              <button type="submit" disabled={searchingImages || imageQuery.trim().length < 2}>
-                {searchingImages ? <LoaderCircle className="motion-spin" size={16} /> : <Search size={16} />}
+            <input
+              className="motion-html-library-search"
+              value={htmlLibraryQuery}
+              onChange={(event) => setHtmlLibraryQuery(event.target.value)}
+              placeholder="ابحث عن خلفية، عنوان، بطاقة، شكل..."
+              aria-label="البحث في مكتبة HTML للموشن"
+            />
+            <div className="motion-html-library-results">
+              {HTML_MOTION_LIBRARY
+                .filter((element) => {
+                  const query = htmlLibraryQuery.trim().toLowerCase();
+                  return !query || `${element.category} ${element.name} ${element.description}`.toLowerCase().includes(query);
+                })
+                .map((element) => {
+                  const selected = selectedHtmlElements.some((item) => item.id === element.id);
+                  return (
+                    <button
+                      type="button"
+                      key={element.id}
+                      className={selected ? "selected" : ""}
+                      onClick={() => toggleHtmlMotionElement(element)}
+                      aria-pressed={selected}
+                    >
+                      <span className="motion-html-preview" dangerouslySetInnerHTML={{ __html: element.html }} />
+                      <span><strong>{element.name}</strong><small>{element.category} · {element.description}</small></span>
+                    </button>
+                  );
+                })}
+            </div>
+            {selectedHtmlElements.length > 0 && (
+              <div className="motion-html-selected">
+                <strong>العناصر المختارة: {selectedHtmlElements.length}</strong>
+                <button type="button" onClick={() => setSelectedHtmlElements([])}>مسح الاختيار</button>
+              </div>
+            )}
+          </div>
+          <div className="motion-assets motion-icons-assets">
+            <div className="motion-assets-heading">
+              <strong><Shapes size={16} /> مكتبة أيقونات SVG المفتوحة من Iconify</strong>
+              <small>قبل التصميم، يحدد الذكاء الاصطناعي ما يحتاجه من عناصر ويبحث عنها تلقائيًا. البحث والاختيار اليدويان اختياريان.</small>
+            </div>
+            <form className="motion-icon-search" onSubmit={(event) => { event.preventDefault(); void searchIcons(); }}>
+              <input value={iconQuery} onChange={(event) => setIconQuery(event.target.value)} placeholder="ابحث عن أيقونة، مثل: rocket أو camera..." aria-label="البحث في مكتبة Iconify" />
+              <button type="submit" disabled={searchingIcons || iconQuery.trim().length < 2}>
+                {searchingIcons ? <LoaderCircle className="motion-spin" size={16} /> : <Search size={16} />}
               </button>
             </form>
-            {imageAssets.length > 0 && <div className="motion-image-results">{imageAssets.map((asset) => (
+            {iconAssets.length > 0 && <div className="motion-icon-results">{iconAssets.map((asset) => {
+              const selected = selectedIcons.some((item) => item.id === asset.id);
+              return (
               <article key={asset.id}>
-                <img src={`${API_BASE}/api/images/embed?url=${encodeURIComponent(asset.thumbnail)}`} alt="" loading="lazy" />
-                <div><strong title={asset.title}>{asset.title}</strong><small>{[asset.credit, asset.license].filter(Boolean).join(" · ")}</small></div>
-                <a href={asset.sourceUrl} target="_blank" rel="noreferrer" aria-label={translate("مصدر الصورة", language)}><ExternalLink size={14} /></a>
+                <button type="button" className={selected ? "selected" : ""} onClick={() => toggleMotionIcon(asset)} aria-pressed={selected}>
+                  <span className="motion-icon-preview"><img src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(asset.svg)}`} alt="" /></span>
+                  <span><strong title={asset.title}>{asset.title}</strong><small>{asset.collection} · {asset.license}</small></span>
+                </button>
+                <a href={asset.sourceUrl} target="_blank" rel="noreferrer" aria-label={translate("مصدر الأيقونة", language)} title={asset.collection}><ExternalLink size={14} /></a>
+                <a href={asset.licenseUrl} target="_blank" rel="noreferrer" aria-label={translate("ترخيص الأيقونة", language)} title={asset.license}><ExternalLink size={14} /></a>
               </article>
-            ))}</div>}
+              );
+            })}</div>}
+            {selectedIcons.length > 0 && (
+              <div className="motion-html-selected">
+                <strong>الأيقونات المختارة: {selectedIcons.length}</strong>
+                <button type="button" onClick={() => setSelectedIcons([])}>مسح الاختيار</button>
+              </div>
+            )}
           </div>
           <label className="motion-audio-upload">
             <Upload size={17} />
@@ -1135,7 +1544,7 @@ export default function MotionGraphicsStudio({
           </button>
           {pendingContinuation && <button className="motion-continue" type="button" onClick={() => void generate(undefined, pendingContinuation)} disabled={generating}>
             {generating ? <LoaderCircle className="motion-spin" size={17} /> : <WandSparkles size={17} />}
-            {translate("أكمل من موضع التوقف", language)}
+            {translate(pendingContinuation.repairPrompt && !pendingContinuation.repairing ? "أصلح HTML والتقسيم" : "أكمل من موضع التوقف", language)}
           </button>}
           {progress && <div className="motion-generation-progress" role="status">{translate(progress, language)}</div>}
           {error && <div className="motion-error" role="alert">{translate(error, language)}</div>}

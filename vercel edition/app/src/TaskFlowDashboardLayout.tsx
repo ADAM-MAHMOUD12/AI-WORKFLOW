@@ -1,6 +1,5 @@
 import { useEffect, useState, type ReactNode, type RefObject } from "react";
 import {
-  BrainCircuit,
   Building2,
   Check,
   ChevronDown,
@@ -31,7 +30,6 @@ export type Page =
   | "Architectural Plan"
   | "Motion Graphics"
   | "Programming"
-  | "Content Editing"
   | "AI TaskFlow 3D"
   | "AI Planner"
   | "Markdown"
@@ -90,7 +88,6 @@ const pageLabels: Record<Page, string> = {
   "Architectural Plan": "المخطط المعماري",
   "Motion Graphics": "موشن جرافيك",
   Programming: "البرمجة",
-  "Content Editing": "مونتاج المحتوى",
   "AI TaskFlow 3D": "AI TaskFlow 3D",
   Skills: "المهارات",
   "AI Planner": "منظّم ذكي",
@@ -110,7 +107,7 @@ const navGroups: { label: string; englishLabel: string; pages: Page[] }[] = [
   {
     label: "استوديو AI",
     englishLabel: "AI Studio",
-    pages: ["AI Chat", "Programming", "Content Editing", "Speaking Trainer", "Design", "Architectural Plan", "Motion Graphics", "Skills", "AI Planner"],
+    pages: ["AI Chat", "Programming", "Speaking Trainer", "Design", "Architectural Plan", "Motion Graphics", "Skills", "AI Planner"],
   },
   { label: "إدارة", englishLabel: "Administration", pages: ["AI Providers", "Settings"] },
 ];
@@ -192,10 +189,10 @@ function AppSidebar<TWorkspace extends DashboardWorkspace>({
     <aside className={`taskflow-sidebar${mobileOpen ? " is-open" : ""}`} data-slot="sidebar">
       <div className="taskflow-sidebar-header" data-slot="sidebar-header">
         <div className="taskflow-brand">
-          <span className="taskflow-brand-mark"><BrainCircuit size={21} aria-hidden="true" /></span>
+          <span className="taskflow-brand-mark"><img src="/taskflow-favicon.svg" alt="" width="34" height="34" /></span>
           <span className="taskflow-brand-copy">
-            <strong>AI TaskFlow</strong>
-            <small>SMART WORKSPACE</small>
+            <strong>TASKFLOW.</strong>
+            <small>AI WORKSPACE</small>
           </span>
         </div>
 

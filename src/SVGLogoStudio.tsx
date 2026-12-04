@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { ChevronDown, Download, Eye, EyeOff, LoaderCircle, Save, Search, Sparkles, WandSparkles, X } from "lucide-react";
 import DocumentAttachments, { documentsAsContext, type TextDocument } from "./DocumentAttachments";
 import { API_BASE, apiFetch, deliverArtifactToTelegram, sanitizeArtifactFilename } from "./api";
@@ -12,8 +12,8 @@ import { parseW2MDesign } from "./w2mFormats";
 const CANVAS_WIDTH = 1200;
 const CANVAS_HEIGHT = 760;
 const EMPTY_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="${CANVAS_WIDTH}" height="${CANVAS_HEIGHT}" viewBox="0 0 ${CANVAS_WIDTH} ${CANVAS_HEIGHT}"><rect width="100%" height="100%" fill="#ffffff"/></svg>`;
-const LOGO_SYSTEM_PROMPT = `You are a professional graphic designer operating the open-source SVG-Edit vector editor. Return one complete W2M/2 DESIGN program only. Grammar:
-W2M/2 DESIGN
+const LOGO_SYSTEM_PROMPT = `You are a professional graphic designer operating the open-source SVG-Edit vector editor. Return one complete W2M/3 DESIGN program only. Grammar:
+W2M/3 DESIGN
 TITLE "short design title"
 ADD rect|circle|ellipse|line|text|path|polygon element-id X number Y number [WIDTH number] [HEIGHT number] [RADIUS number] [X2 number] [Y2 number] [POINTS "x,y ..."] [PATH "SVG path data"] [TEXT "visible text"] [FILL "#RRGGBB"] [STROKE "#RRGGBB"] [STROKE_WIDTH number] [FONT_SIZE number] [FONT "font family"] [TEXT_ANCHOR start|middle|end]
 IMAGE exact-asset-id X number Y number WIDTH number HEIGHT number
@@ -550,7 +550,11 @@ function inferImageSearchQuery(prompt: string): string | null {
     [/سيارة|car/i, "automobile"],
     [/مدينة|city/i, "city skyline"],
   ];
-  return usefulTerms.find(([pattern]) => pattern.test(text))?.[1] ?? null;
+  const matched = usefulTerms.find(([pattern]) => pattern.test(text));
+  if (matched) return matched[1];
+  const stopWords = new Set(["make", "create", "design", "poster", "logo", "banner", "for", "with", "please", "an", "a", "the", "and", "of", "تصميم", "اصنع", "أعمل", "اعمل", "بوستر", "شعار", "منشور", "وسوف", "ومع"]);
+  const words = text.replace(/[^a-zA-Z0-9\u0600-\u06FF]+/g, " ").trim().split(/\s+/).filter((word) => word.length >= 2 && !stopWords.has(word)).slice(0, 4);
+  return words.length >= 2 ? words.join(" ") : null;
 }
 
 async function searchCommons(query: string): Promise<ImageAsset[]> {
@@ -580,7 +584,7 @@ async function searchCommons(query: string): Promise<ImageAsset[]> {
       } satisfies ImageAsset];
     });
   } catch (reason) {
-    if (reason instanceof DOMException && reason.name === "AbortError") throw new Error("استغرق البحث عن الصور وقتًا أطول من المتوقع.");
+    if (reason instanceof DOMException && reason.name === "AbortError") throw new Error("استغرق البحث عن الصور وقتًا أطول من المتوقع.", { cause: reason });
     throw reason;
   } finally {
     window.clearTimeout(timeoutId);
@@ -934,7 +938,7 @@ export default function SVGLogoStudio({ initialSvg, initialTitle, onChange, onTi
       const query = (event as CustomEvent<string>).detail;
       if (typeof query !== "string" || !query.trim()) return;
       localStorage.removeItem("taskflow-ai-logo-search");
-      void searchLibrary(query.trim().slice(0, 120));
+      void searchLibraryFromEvent(query.trim().slice(0, 120));
     }
     window.addEventListener("taskflow:ai-logo-search", receiveImageSearch);
     const pendingQuery = localStorage.getItem("taskflow-ai-logo-search");
@@ -1114,6 +1118,8 @@ export default function SVGLogoStudio({ initialSvg, initialTitle, onChange, onTi
     }
   }
 
+  const searchLibraryFromEvent = useEffectEvent((query: string) => searchLibrary(query));
+
   async function insertAssetIntoCanvas(asset: ImageAsset) {
     const editor = editorRef.current;
     const canvas = editor?.svgCanvas;
@@ -1266,8 +1272,13 @@ export default function SVGLogoStudio({ initialSvg, initialTitle, onChange, onTi
       const inferredImageQuery = inferImageSearchQuery(requestPrompt);
       if (inferredImageQuery) {
         setProgress({ stage: 0, name: `بحث الصور: ${inferredImageQuery}` });
-        availableLibraryAssets = await searchCommons(inferredImageQuery);
-        if (availableLibraryAssets.length) setImageLibrary(availableLibraryAssets);
+        try {
+          availableLibraryAssets = await searchCommons(inferredImageQuery);
+          if (availableLibraryAssets.length) setImageLibrary(availableLibraryAssets);
+        } catch (reason) {
+          availableLibraryAssets = [];
+          setNotice(reason instanceof Error ? `تعذّر البحث في مكتبة الصور، وسيتابع المحرر دون صورة خارجية: ${reason.message}` : "تعذّر البحث في مكتبة الصور، وسيتابع المحرر دون صورة خارجية.");
+        }
       } else if (!availableLibraryAssets.length) {
         availableLibraryAssets = [];
       }
@@ -1280,7 +1291,7 @@ export default function SVGLogoStudio({ initialSvg, initialTitle, onChange, onTi
         return { id: asset.id, title: asset.title, license: asset.license, author: asset.author, visualDescription: analysis.caption };
       }));
       availableLibraryAssets = availableLibraryAssets.slice(0, libraryCandidates.length);
-      const baseSystemPrompt = `${LOGO_SYSTEM_PROMPT}\n${NATIVE_TOOL_PROMPT}\nIMPORTANT: First plan a grid and a bounding box for every object. Keep all geometry within x=0..${CANVAS_WIDTH}, y=0..${CANVAS_HEIGHT}; align repeated edges and baselines; preserve generous safe margins; size text to fit its zone. For a logo create a centered, balanced mark and wordmark. For a poster assign separate, measured zones to title, image, and details. Use a concise set of 8-36 commands, never place objects randomly or overlap unrelated elements. Return a complete valid W2M/2 DESIGN program only.`;
+      const baseSystemPrompt = `${LOGO_SYSTEM_PROMPT}\n${NATIVE_TOOL_PROMPT}\nIMPORTANT: First plan a grid and a bounding box for every object. Keep all geometry within x=0..${CANVAS_WIDTH}, y=0..${CANVAS_HEIGHT}; align repeated edges and baselines; preserve generous safe margins; size text to fit its zone. For a logo create a centered, balanced mark and wordmark. For a poster assign separate, measured zones to title, image, and details. Use a concise set of 8-36 commands, never place objects randomly or overlap unrelated elements. Return a complete valid W2M/3 DESIGN program only.`;
       let correctionFeedback = "";
       let verifiedAnalysis: LocalVisionAnalysis | null = null;
       let title = "";
@@ -1543,7 +1554,7 @@ export default function SVGLogoStudio({ initialSvg, initialTitle, onChange, onTi
       <section className="svg-logo-response" aria-label={translate("نتيجة الذكاء الاصطناعي", language)}>
         <div className="svg-logo-response-tabs" role="tablist">
           <button type="button" role="tab" aria-selected={responseTab === "activity"} onClick={() => setResponseTab("activity")}>{translate("سجل التنفيذ", language)}</button>
-          <button type="button" role="tab" aria-selected={responseTab === "program"} onClick={() => setResponseTab("program")}>{translate("برنامج W2M/2", language)}</button>
+          <button type="button" role="tab" aria-selected={responseTab === "program"} onClick={() => setResponseTab("program")}>{translate("برنامج W2M/3", language)}</button>
         </div>
         {responseTab === "program"
           ? <pre className="svg-logo-ai-debug" role="tabpanel">{aiRawReply || translate("لم يبدأ نموذج AI بإرسال الرد بعد.", language)}</pre>

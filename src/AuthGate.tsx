@@ -13,7 +13,6 @@ import { clearAppDataCache } from "./appData";
 import { Workflow } from "lucide-react";
 import { saveLanguage, translate, useLanguage } from "./localization";
 import { AuthContext, type AuthStatus, type AuthUser } from "./authContext";
-import GlassAppearanceControl from "./GlassAppearanceControl";
 import "./AuthGate.css";
 
 function messageFrom(response: Response, body: unknown) {
@@ -262,7 +261,6 @@ export default function AuthGate({ children }: { children: ReactNode }) {
         <Workflow />
         <span>من الفكرة إلى الإنجاز</span>
       </div>
-      <GlassAppearanceControl language={language} placement="auth" />
       <section className="auth-card">
         <div className="auth-card-heading">
           <div className="auth-brand-mark"><Workflow size={25} aria-hidden="true" /></div>

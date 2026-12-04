@@ -4,7 +4,6 @@ import {
   ArrowRight,
   CheckCircle2,
   CircleAlert,
-  Download,
   LoaderCircle,
   Mic,
   Play,
@@ -14,11 +13,8 @@ import {
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { API_BASE, deviceApiFetch as apiFetch } from "./api";
+import { API_BASE, apiFetch } from "./api";
 import "./SpeakingTrainer.css";
-import ModelDownloadProgress from "./ModelDownloadProgress";
-import { runTrackedDownload, type ModelDownloadStatus } from "./modelDownloads";
-import { translate, useLanguage } from "./localization";
 
 type Provider = {
   id: string;
@@ -67,12 +63,6 @@ function parseGeneratedQuestions(reply: string): PracticeQuestion[] {
 type TutorMood = "encouraging" | "playful" | "calm" | "focused";
 type AvatarActivity = "idle" | "listening" | "transcribing" | "thinking" | "speaking" | "encouraging";
 type VoiceLanguage = "ar" | "en";
-type VoiceStatus = { id: string; language: string; label: string; installed: boolean; size_bytes: number };
-type SpeechEngineStatus = {
-  engine: string;
-  installed: boolean;
-  size_bytes: number;
-};
 
 type BrowserSpeechRecognition = {
   lang: string;
@@ -92,9 +82,9 @@ const tutorMoods: Array<{ id: TutorMood; label: string; description: string; ins
   { id: "focused", label: "مدرّب حازم", description: "مباشر ودقيق مع احترام.", instruction: "كن مدربًا حازمًا ومباشرًا، أعطِ ملاحظات دقيقة وعملية، من دون قسوة أو إحباط.", greeting: "جاهز؟ خلّينا نشتغل على إجابة قوية." },
 ];
 
-const PIPER_VOICES: Record<VoiceLanguage, { label: string; size: string; sample: string }> = {
-  ar: { label: "العربية الأردنية · كريم", size: "≈ 63.2 MB", sample: "أهلًا بك في تدريب المحادثة. خذ نفسًا وابدأ عندما تكون مستعدًا." },
-  en: { label: "الإنجليزية البريطانية · Alan", size: "≈ 63.2 MB", sample: "Welcome to your speaking practice. Take a breath and begin when you are ready." },
+const SPEECH_SAMPLES: Record<VoiceLanguage, string> = {
+  ar: "أهلًا بك في تدريب المحادثة. خذ نفسًا وابدأ عندما تكون مستعدًا.",
+  en: "Welcome to your speaking practice. Take a breath and begin when you are ready.",
 };
 
 const practiceParts: Array<{ title: string; description: string; duration: string; questions: PracticeQuestion[] }> = [
@@ -140,7 +130,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
     });
   } catch {
-    throw new Error("تعذّر الاتصال بالباكيند. تأكد أن الخادم المحلي يعمل على المنفذ 8000.");
+    throw new Error("تعذّر الاتصال بخدمة TaskFlow. تحقق من اتصالك بالإنترنت ثم حاول مجددًا.");
   }
 
   if (!response.ok) {
@@ -158,7 +148,6 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export default function SpeakingTrainer({ onOpenProviders }: { onOpenProviders: () => void }) {
-  const language = useLanguage();
   const [providers, setProviders] = useState<Provider[]>([]);
   const [providerId, setProviderId] = useState("");
   const [partIndex, setPartIndex] = useState(0);
@@ -172,25 +161,12 @@ export default function SpeakingTrainer({ onOpenProviders }: { onOpenProviders: 
   const [generatingQuestions, setGeneratingQuestions] = useState(false);
   const [preparingSpeech, setPreparingSpeech] = useState(false);
   const [recording, setRecording] = useState(false);
-  const [requestingMicrophone, setRequestingMicrophone] = useState(false);
-  const [transcribing, setTranscribing] = useState(false);
   const [error, setError] = useState("");
   const [mood, setMood] = useState<TutorMood>("encouraging");
   const [avatarActivity, setAvatarActivity] = useState<AvatarActivity>("idle");
-  const [voices, setVoices] = useState<Partial<Record<VoiceLanguage, VoiceStatus>>>({});
-  const [installingVoice, setInstallingVoice] = useState<VoiceLanguage | null>(null);
   const [speaking, setSpeaking] = useState(false);
-  const [transcriptionEngine, setTranscriptionEngine] = useState<SpeechEngineStatus | null>(null);
-  const [installingTranscription, setInstallingTranscription] = useState(false);
-  const [downloadProgress, setDownloadProgress] = useState<Record<string, ModelDownloadStatus>>({});
   const [speechLanguage, setSpeechLanguage] = useState<VoiceLanguage>("en");
-  const recorderRef = useRef<MediaRecorder | null>(null);
-  const recordingStreamRef = useRef<MediaStream | null>(null);
-  const recordingChunksRef = useRef<Blob[]>([]);
-  const recordingTimerRef = useRef<number | null>(null);
   const recordingBaseRef = useRef("");
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  const audioUrlRef = useRef<string | null>(null);
   const browserRecognitionRef = useRef<BrowserSpeechRecognition | null>(null);
 
   const part = practiceParts[partIndex];
@@ -221,28 +197,10 @@ export default function SpeakingTrainer({ onOpenProviders }: { onOpenProviders: 
       .finally(() => {
         if (active) setLoadingProviders(false);
       });
-    request<{ voices: Record<VoiceLanguage, VoiceStatus>; transcription: SpeechEngineStatus }>("/api/speech/status")
-      .then((result) => {
-        if (active) {
-          setVoices(result.voices);
-          setTranscriptionEngine(result.transcription);
-        }
-      })
-      .catch((reason: unknown) => {
-        if (active) setError(reason instanceof Error ? reason.message : "تعذّر تحميل حالة محرك الصوت المحلي.");
-      });
-
     return () => {
       active = false;
-      if (recordingTimerRef.current !== null) window.clearTimeout(recordingTimerRef.current);
-      if (recorderRef.current) {
-        recorderRef.current.ondataavailable = null;
-        recorderRef.current.onstop = null;
-        if (recorderRef.current.state !== "inactive") recorderRef.current.stop();
-      }
-      recordingStreamRef.current?.getTracks().forEach((track) => track.stop());
-      audioRef.current?.pause();
-      if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
+      browserRecognitionRef.current?.stop();
+      window.speechSynthesis?.cancel();
     };
   }, []);
 
@@ -251,48 +209,6 @@ export default function SpeakingTrainer({ onOpenProviders }: { onOpenProviders: 
     const timer = window.setTimeout(() => setAvatarActivity("idle"), 1600);
     return () => window.clearTimeout(timer);
   }, [avatarActivity]);
-
-  async function loadVoiceStatus() {
-    const result = await request<{ voices: Record<VoiceLanguage, VoiceStatus>; transcription: SpeechEngineStatus }>("/api/speech/status");
-    setVoices(result.voices);
-    setTranscriptionEngine(result.transcription);
-  }
-
-  async function installTranscriptionModel() {
-    if (installingTranscription) return;
-    setInstallingTranscription(true);
-    setError("");
-    try {
-      await runTrackedDownload(
-        "whisper",
-        () => request<{ installed: boolean }>("/api/speech/transcription/download", { method: "POST" }),
-        (progress) => setDownloadProgress((current) => ({ ...current, whisper: progress })),
-      );
-      await loadVoiceStatus();
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "تعذّر تنزيل نموذج تحويل الكلام المحلي.");
-    } finally {
-      setInstallingTranscription(false);
-    }
-  }
-
-  async function installVoice(language: VoiceLanguage) {
-    if (installingVoice) return;
-    setInstallingVoice(language);
-    setError("");
-    try {
-      await runTrackedDownload(
-        `piper-${language}`,
-        () => request<{ installed: boolean }>(`/api/speech/voices/${language}/download`, { method: "POST" }),
-        (progress) => setDownloadProgress((current) => ({ ...current, [progress.id]: progress })),
-      );
-      await loadVoiceStatus();
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "تعذّر تنزيل الصوت المحلي.");
-    } finally {
-      setInstallingVoice(null);
-    }
-  }
 
   async function speakText(text: string, language: VoiceLanguage) {
     stopSpeaking();
@@ -328,16 +244,7 @@ export default function SpeakingTrainer({ onOpenProviders }: { onOpenProviders: 
   }
 
   function stopSpeaking() {
-    const audio = audioRef.current;
-    if (audio) {
-      audio.onended = null;
-      audio.onerror = null;
-      audio.pause();
-      audio.currentTime = 0;
-    }
-    if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
-    audioRef.current = null;
-    audioUrlRef.current = null;
+    window.speechSynthesis?.cancel();
     setSpeaking(false);
     setAvatarActivity("idle");
   }
@@ -359,59 +266,6 @@ export default function SpeakingTrainer({ onOpenProviders }: { onOpenProviders: 
     setError("");
   }
 
-  async function transcribeRecording(blob: Blob, language: VoiceLanguage) {
-    if (!transcriptionEngine?.installed) {
-      setError("نزّل نموذج تحويل الكلام المحلي أولًا. لا تُرسل التسجيل لأي خدمة خارجية.");
-      setAvatarActivity("idle");
-      return;
-    }
-    if (!blob.size) {
-      setError("ما وصلش صوت واضح من الميكروفون. تأكد من اختيار جهاز الإدخال الصحيح ثم جرّب مرة أخرى.");
-      setAvatarActivity("idle");
-      return;
-    }
-
-    setTranscribing(true);
-    setAvatarActivity("transcribing");
-    const formData = new FormData();
-    const extension = blob.type.includes("mp4") ? "mp4" : blob.type.includes("ogg") ? "ogg" : "webm";
-    formData.append("audio", blob, `speaking-answer.${extension}`);
-    formData.append("language", language);
-    try {
-      const response = await apiFetch(`${API_BASE}/api/speech/transcribe`, {
-        method: "POST",
-        body: formData,
-      });
-      if (!response.ok) {
-        let message = `تعذّر تحويل التسجيل إلى نص (${response.status}).`;
-        try {
-          const body = await response.json() as { detail?: unknown };
-          if (typeof body.detail === "string") message = body.detail;
-        } catch {
-          // Keep the HTTP status message when the backend returned no JSON.
-        }
-        throw new Error(message);
-      }
-      const result = await response.json() as { text: string };
-      if (!result.text.trim()) {
-        setError("ما التقطتش كلمات واضحة. قرّب من الميكروفون وتحدث بصوت أعلى، ثم حاول مجددًا.");
-        setAvatarActivity("idle");
-        return;
-      }
-      const prefix = recordingBaseRef.current.trim();
-      setAnswer([prefix, result.text.trim()].filter(Boolean).join(" "));
-      setError("");
-      setAvatarActivity("encouraging");
-    } catch (reason) {
-      setAvatarActivity("idle");
-      setError(reason instanceof Error
-        ? `تعذّر تفريغ التسجيل محليًا: ${reason.message}`
-        : "تعذّر تفريغ التسجيل محليًا. تأكد أن الخادم يعمل ثم أعد المحاولة.");
-    } finally {
-      setTranscribing(false);
-    }
-  }
-
   function stopRecording() {
     const browserRecognition = browserRecognitionRef.current;
     if (browserRecognition) {
@@ -422,26 +276,15 @@ export default function SpeakingTrainer({ onOpenProviders }: { onOpenProviders: 
       setAvatarActivity("idle");
       return;
     }
-    const recorder = recorderRef.current;
-    if (recordingTimerRef.current !== null) {
-      window.clearTimeout(recordingTimerRef.current);
-      recordingTimerRef.current = null;
-    }
-    if (recorder && recorder.state !== "inactive") recorder.stop();
-    else {
-      recordingStreamRef.current?.getTracks().forEach((track) => track.stop());
-      recordingStreamRef.current = null;
-      setRecording(false);
-      setAvatarActivity("idle");
-    }
+    setRecording(false);
+    setAvatarActivity("idle");
   }
 
-  async function toggleRecording() {
+  function toggleRecording() {
     if (recording) {
       stopRecording();
       return;
     }
-    if (transcribing || installingTranscription || requestingMicrophone) return;
     const browserSpeechWindow = window as unknown as {
       SpeechRecognition?: new () => BrowserSpeechRecognition;
       webkitSpeechRecognition?: new () => BrowserSpeechRecognition;
@@ -486,66 +329,7 @@ export default function SpeakingTrainer({ onOpenProviders }: { onOpenProviders: 
       }
     }
 
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
-      setError("تسجيل الصوت غير متاح في هذا المتصفح. استخدم Chrome أو Edge حديثًا.");
-      return;
-    }
-
-    setError("");
-    setFeedback("");
-    recordingBaseRef.current = answer.trim();
-    setRequestingMicrophone(true);
-    setAvatarActivity("thinking");
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      });
-      recordingStreamRef.current = stream;
-      const mimeType = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"]
-        .find((type) => MediaRecorder.isTypeSupported(type));
-      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
-      recorderRef.current = recorder;
-      recordingChunksRef.current = [];
-      recorder.ondataavailable = (event) => {
-        if (event.data.size) recordingChunksRef.current.push(event.data);
-      };
-      recorder.onstop = () => {
-        const chunks = recordingChunksRef.current;
-        recordingChunksRef.current = [];
-        recordingStreamRef.current?.getTracks().forEach((track) => track.stop());
-        recordingStreamRef.current = null;
-        recorderRef.current = null;
-        setRecording(false);
-        void transcribeRecording(new Blob(chunks, { type: recorder.mimeType || "audio/webm" }), speechLanguage);
-      };
-      recorder.onerror = () => {
-        setError("حصلت مشكلة في تسجيل الصوت. افحص الميكروفون وأغلق أي تطبيق آخر يستخدمه.");
-        setAvatarActivity("idle");
-      };
-      recorder.start();
-      setRecording(true);
-      setAvatarActivity("listening");
-      recordingTimerRef.current = window.setTimeout(() => {
-        if (recorderRef.current !== recorder) return;
-        setError("أوقفت التسجيل بعد دقيقتين لحماية الذاكرة؛ أكمِل إجابتك في تسجيل آخر.");
-        stopRecording();
-      }, 120_000);
-    } catch (reason) {
-      setRecording(false);
-      setAvatarActivity("idle");
-      recordingStreamRef.current?.getTracks().forEach((track) => track.stop());
-      recordingStreamRef.current = null;
-      const name = reason instanceof DOMException ? reason.name : "";
-      setError(name === "NotAllowedError" || name === "SecurityError"
-        ? "اسمح للموقع باستخدام الميكروفون من إعدادات المتصفح، ثم اضغط «أجب بصوتك» مجددًا."
-        : name === "NotFoundError"
-          ? "لم أجد ميكروفونًا متصلًا. وصّل ميكروفونًا أو اختر جهاز إدخال متاحًا."
-          : name === "NotReadableError"
-            ? "الميكروفون مستخدم من تطبيق آخر أو تعذّر فتحه. أغلق التطبيق الآخر وحاول مجددًا."
-            : reason instanceof Error ? reason.message : "تعذّر بدء تسجيل الصوت.");
-    } finally {
-      setRequestingMicrophone(false);
-    }
+    setError("التعرّف على الكلام غير مدعوم في هذا المتصفح. استخدم Chrome أو Edge حديثًا أو اكتب إجابتك.");
   }
 
   function readQuestion() {
@@ -696,7 +480,7 @@ export default function SpeakingTrainer({ onOpenProviders }: { onOpenProviders: 
         </label>
       </header>
 
-      <div className="speaking-notice"><CircleAlert size={17} /><span>التسجيل والتفريغ يعملان محليًا بعد تنزيل نموذج Whisper (نحو 148 ميغابايت)، بلا خدمة تعرّف صوتي عبر الإنترنت. الصوت التوليدي أيضًا محلي عبر Piper. التقييم وتوليد الأسئلة وتشكيل الملاحظات قبل الاستماع تُرسل إلى المزوّد المختار وقد تترتب عليها رسوم حسب خطتك.</span></div>
+      <div className="speaking-notice"><CircleAlert size={17} /><span>التعرّف على الكلام والنطق يعتمدان على دعم المتصفح والأصوات المتاحة فيه؛ قد تُرسل خدمة المتصفح الصوت للتعرّف عليه. لا تُنزّل المنصة نماذج صوتية. التقييم وتوليد الأسئلة يرسلان النص إلى مزوّد AI المختار وقد تترتب عليهما رسوم حسب خطتك.</span></div>
 
       <section className="speaking-avatar-panel" aria-label="شخصية المدرّب">
         <div className={`speaking-avatar mood-${mood} activity-${avatarActivity}`} role="img" aria-label={`${selectedMood.label}، ${avatarActivity === "speaking" ? "يتحدث" : avatarActivity === "listening" ? "يستمع" : avatarActivity === "transcribing" ? "يفرّغ التسجيل" : avatarActivity === "thinking" ? "يفكر" : "مستعد"}`}>
@@ -750,38 +534,23 @@ export default function SpeakingTrainer({ onOpenProviders }: { onOpenProviders: 
           <span className="speaking-avatar-wave wave-two" />
         </div>
         <div className="speaking-avatar-content">
-          <div className="speaking-avatar-title"><div><span className="speaking-eyebrow">مدرّبك الافتراضي</span><h3>سامي <span>·</span> {requestingMicrophone ? "بيجهّز الميكروفون" : avatarStatus[avatarActivity]}</h3></div><span className={`speaking-live-dot ${avatarActivity}`} /></div>
-          <p className="speaking-avatar-line">{requestingMicrophone ? "ثواني، بجهّز الميكروفون..." : avatarActivity === "listening" ? "سامعك... خُد راحتك، وأنا مستني." : avatarActivity === "transcribing" ? "لحظة، بحوّل كلامك لنص على جهازك..." : avatarActivity === "thinking" ? "براجع إجابتك عشان أديك ملاحظات دقيقة..." : avatarActivity === "speaking" ? "بشرح لك بصوتي المحلي..." : avatarActivity === "encouraging" ? "عاش! دي خطوة حلوة لقدّام." : selectedMood.greeting}</p>
+          <div className="speaking-avatar-title"><div><span className="speaking-eyebrow">مدرّبك الافتراضي</span><h3>سامي <span>·</span> {avatarStatus[avatarActivity]}</h3></div><span className={`speaking-live-dot ${avatarActivity}`} /></div>
+          <p className="speaking-avatar-line">{avatarActivity === "listening" ? "سامعك... خُد راحتك، وأنا مستني." : avatarActivity === "transcribing" ? "لحظة، بحوّل كلامك إلى نص عبر المتصفح..." : avatarActivity === "thinking" ? "براجع إجابتك عشان أديك ملاحظات دقيقة..." : avatarActivity === "speaking" ? "بستخدم صوت النطق المتاح في المتصفح." : avatarActivity === "encouraging" ? "عاش! دي خطوة حلوة لقدّام." : selectedMood.greeting}</p>
           <div className="speaking-moods" role="group" aria-label="أسلوب المدرّب">
             {tutorMoods.map((item) => <button type="button" key={item.id} className={mood === item.id ? "active" : ""} title={item.description} aria-pressed={mood === item.id} onClick={() => setMood(item.id)}>{item.label}</button>)}
           </div>
           <div className="speaking-voices">
-            {(Object.keys(PIPER_VOICES) as VoiceLanguage[]).map((language) => {
-              const voice = voices[language];
+            {(Object.keys(SPEECH_SAMPLES) as VoiceLanguage[]).map((language) => {
               return <div className="speaking-voice-row" key={language}>
-                <span><strong>{PIPER_VOICES[language].label}</strong><small>{voice?.installed ? "مثبّت محليًا" : `تنزيل ${PIPER_VOICES[language].size}`}</small></span>
-                {voice?.installed
-                  ? <button type="button" disabled={speaking} onClick={() => void speakText(PIPER_VOICES[language].sample, language)}><Volume2 size={14} /> تجربة</button>
-                  : <button type="button" disabled={installingVoice !== null} onClick={() => void installVoice(language)}>{installingVoice === language ? <><LoaderCircle size={14} className="speaking-spinner" /> تنزيل</> : "تنزيل"}</button>}
+                <span><strong>{language === "ar" ? "العربية · صوت المتصفح" : "English · browser voice"}</strong><small>استخدم الصوت المتاح في المتصفح</small></span>
+                <button type="button" disabled={speaking} onClick={() => void speakText(SPEECH_SAMPLES[language], language)}><Volume2 size={14} /> تجربة</button>
               </div>;
             })}
           </div>
-          {installingVoice && <ModelDownloadProgress
-            progress={downloadProgress[`piper-${installingVoice}`] ?? null}
-            label={translate("تنزيل الصوت المحلي", language)}
-          />}
           <div className="speaking-transcription">
-            <span><strong>تحويل الكلام إلى نص</strong><small>{transcriptionEngine?.installed ? "Whisper محلي · جاهز" : "نموذج محلي · تنزيل لمرة واحدة"}</small></span>
-            {transcriptionEngine?.installed
-              ? <span className="speaking-ready"><CheckCircle2 size={14} /> جاهز</span>
-              : <button type="button" disabled={installingTranscription || !transcriptionEngine} onClick={() => void installTranscriptionModel()}>
-                {installingTranscription ? <><LoaderCircle size={14} className="speaking-spinner" /> جارٍ تنزيل النموذج...</> : <><Download size={14} /> تنزيل · نحو 148 MB</>}
-              </button>}
+            <span><strong>تحويل الكلام إلى نص</strong><small>Web Speech API · بحسب دعم المتصفح</small></span>
+            <span className="speaking-ready"><CheckCircle2 size={14} /> بلا تنزيل نماذج</span>
           </div>
-          {installingTranscription && <ModelDownloadProgress
-            progress={downloadProgress.whisper ?? null}
-            label={translate("تنزيل نموذج Whisper المحلي", language)}
-          />}
         </div>
       </section>
 
@@ -836,8 +605,8 @@ export default function SpeakingTrainer({ onOpenProviders }: { onOpenProviders: 
             <textarea id="speaking-answer" value={answer} onChange={(event) => { setAnswer(event.target.value); setFeedback(""); }} placeholder={speechLanguage === "en" ? "اكتب إجابتك هنا أو سجّلها..." : "اكتب إجابتك هنا أو سجّلها بالعربية..."} rows={7} />
             <div className="speaking-answer-meta"><span>{answer.trim().split(/\s+/).filter(Boolean).length} كلمة</span><button type="button" className="speaking-reset" onClick={resetAnswer}><RotateCcw size={14} /> مسح الإجابة</button></div>
             <div className="speaking-controls">
-              <button type="button" className={`speaking-record ${recording ? "recording" : ""}`} onClick={() => void toggleRecording()} disabled={requestingMicrophone || transcribing || !transcriptionEngine?.installed} aria-pressed={recording}>
-                {requestingMicrophone || transcribing ? <LoaderCircle size={17} className="speaking-spinner" /> : <Mic size={17} />} {recording ? "إيقاف التسجيل" : requestingMicrophone ? "جارٍ فتح الميكروفون..." : transcribing ? "جارٍ تفريغ التسجيل..." : "أجب بصوتك"}
+              <button type="button" className={`speaking-record ${recording ? "recording" : ""}`} onClick={toggleRecording} aria-pressed={recording}>
+                <Mic size={17} /> {recording ? "إيقاف التسجيل" : "أجب بصوتك"}
               </button>
               <button type="submit" className="speaking-evaluate" disabled={evaluating || !answer.trim() || !selectedProvider}>
                 {evaluating ? <><LoaderCircle size={17} className="speaking-spinner" /> جارٍ التقييم...</> : <><Sparkles size={17} /> قيّم إجابتي</>}

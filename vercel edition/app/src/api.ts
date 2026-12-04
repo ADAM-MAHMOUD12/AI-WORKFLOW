@@ -47,11 +47,6 @@ const DEVICE_API_ROUTES = [
   /^\/api\/programming\/workspace(?:\/[a-f0-9]{32})?$/,
   /^\/api\/programming\/launch-vscode\/[a-f0-9]{32}$/,
   /^\/api\/programming\/extensions\/(?:catalog|installed|install|upload|[A-Za-z0-9._-]+)$/,
-  /^\/api\/w2m\/vision\/(?:status|download|analyze)$/,
-  /^\/api\/downloads\/[A-Za-z0-9._-]+$/,
-  /^\/api\/speech\/(?:status|transcription\/download|transcription|synthesize|voices\/(?:ar|en)\/download)$/,
-  /^\/api\/motion\/(?:open-editor|editor-project\/[A-Za-z0-9_-]+|latest-project|open-saved\/[A-Za-z0-9_-]+|audio-analysis\/[A-Za-z0-9_-]+|repair-images\/[A-Za-z0-9_-]+|update-editor)$/,
-  /^\/api\/aedifex\/scenes$/,
 ];
 
 export type SavedAuthAccount = {

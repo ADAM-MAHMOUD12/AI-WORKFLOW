@@ -9,13 +9,15 @@ export type AIFlowchartData = {
 
 export type AIPlannerData = { title: string; columns: string[]; rows: string[][] };
 
+export type AIProjectType = "عام" | "برمجي" | "تصميم" | "تخطيط" | "محتوى" | "تحليل";
+
 export type AIAppAction =
   | { type: "navigate"; page: AppPage }
   | { type: "task.create"; title: string; project?: string; difficulty?: "سهل" | "متوسط" | "صعب" }
   | { type: "task.update"; id: number; title?: string; project?: string; done?: boolean; difficulty?: "سهل" | "متوسط" | "صعب" }
   | { type: "task.delete"; id: number }
-  | { type: "project.create"; name: string; description?: string }
-  | { type: "project.update"; id: number; name?: string; description?: string; progress?: number }
+  | { type: "project.create"; name: string; description?: string; projectType?: AIProjectType }
+  | { type: "project.update"; id: number; name?: string; description?: string; progress?: number; projectType?: AIProjectType }
   | { type: "project.delete"; id: number }
   | { type: "markdown.replace"; content: string }
   | { type: "flowchart.replace"; flowchart: AIFlowchartData }
@@ -99,7 +101,12 @@ export function validateAIAppAction(value: unknown): AIAppAction | null {
     case "task.delete":
       return Number.isSafeInteger(value.id) && Number(value.id) > 0 ? { type: value.type, id: Number(value.id) } : null;
     case "project.create":
-      return shortText(value.name, 100) ? { type: value.type, name: shortText(value.name, 100), description: shortText(value.description, 500) || "مشروع جديد" } : null;
+      return shortText(value.name, 100) ? {
+        type: value.type,
+        name: shortText(value.name, 100),
+        description: shortText(value.description, 500) || "مشروع جديد",
+        projectType: ["عام", "برمجي", "تصميم", "تخطيط", "محتوى", "تحليل"].includes(String(value.projectType)) ? value.projectType as AIProjectType : "عام",
+      } : null;
     case "project.update":
       return Number.isSafeInteger(value.id) && Number(value.id) > 0 && [value.name, value.description, value.progress].some((item) => item !== undefined) ? {
         type: value.type, id: Number(value.id),

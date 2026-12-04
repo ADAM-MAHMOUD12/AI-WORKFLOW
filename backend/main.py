@@ -21,7 +21,7 @@ import wave
 import threading
 import zipfile
 from functools import lru_cache
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timedelta, timezone
 from html import escape, unescape
 from html.parser import HTMLParser
@@ -52,7 +52,18 @@ except ImportError:
 load_dotenv()
 
 from database import USING_POSTGRES, db_connection, initialize_database
-from download_progress import advance_download, begin_download, download_status, finish_download, huggingface_tqdm_class
+from download_progress import (
+    DownloadCancelled,
+    active_downloads,
+    advance_download,
+    begin_download,
+    cancel_download,
+    download_cancelled,
+    download_status,
+    finish_download,
+    huggingface_tqdm_class,
+    raise_if_download_cancelled,
+)
 from local_vision import (
     MODEL_DOWNLOAD_LOCK as LOCAL_VISION_DOWNLOAD_LOCK,
     MODEL_DOWNLOAD_ID as LOCAL_VISION_DOWNLOAD_ID,
@@ -78,9 +89,22 @@ from programming_workspace import (
     run_project_command,
     write_project_workspace,
 )
-from microcontroller_workspace import run_microcontroller_action
+from microcontroller_workspace import (
+    MICROCONTROLLER_WORKSPACE_ROOT,
+    append_microcontroller_live_output,
+    begin_microcontroller_live_run,
+    delete_microcontroller_workspaces,
+    finish_microcontroller_live_run,
+    get_microcontroller_live_run,
+    run_microcontroller_action,
+)
 from mcp_connections import (
+    AuthorizationCodeResult,
     MCPConnectionError,
+    OAuthClientInformationFull,
+    OAuthClientMetadata,
+    OAuthClientProvider,
+    OAuthToken,
     bounded_tool_result,
     connect_mcp,
     public_tool,
@@ -91,12 +115,17 @@ APP_NAME = "AI TaskFlow Backend"
 ENVIRONMENT = os.getenv("TASKFLOW_ENV", "development").lower()
 DATABASE_PATH = Path(os.getenv("TASKFLOW_DATABASE", "./data/taskflow.db"))
 DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)
+CANVA_MCP_ENDPOINT = "https://api.canva.com/connect/v1/mcp"
+CANVA_MCP_LEGACY_ENDPOINTS = frozenset({"https://mcp.canva.com/mcp"})
+CANVA_OAUTH_ISSUER = "https://www.canva.com"
 PROGRAMMING_EXTENSIONS_ROOT = Path(__file__).resolve().parent / "data" / "programming-extensions"
 MAX_PROGRAMMING_EXTENSION_BYTES = 50 * 1024 * 1024
 THEME_STORE_REPOSITORY_URL = "https://github.com/ADAM-MAHMOUD12/AI-TASKFLOW-CODE-THEMES-EXTENSIONS.git"
 MAX_THEME_FILE_BYTES = 128 * 1024
 MAX_THEME_README_BYTES = 50_000
 MAX_THEME_PREVIEW_BYTES = 5 * 1024 * 1024
+MAX_MCP_TOOL_CATALOG_BYTES = 256 * 1024
+MAX_CHAT_MESSAGE_CHARS = 400_000
 THEME_COLOR_KEYS = {
     "editorBackground", "editorLineNumberForeground", "editorCursorForeground",
     "editorSelectionBackground", "editorLineHighlightBackground", "editorWhitespaceForeground",
@@ -292,6 +321,19 @@ class McpConnectionEnabled(BaseModel):
     model_config = ConfigDict(extra="forbid")
     enabled: bool
 
+class McpCanvaCredentials(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    client_id: str = Field(min_length=1, max_length=512)
+    client_secret: SecretStr = Field(min_length=1, max_length=4096)
+
+    @field_validator("client_id")
+    @classmethod
+    def validate_client_id(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized or any(character.isspace() for character in normalized):
+            raise ValueError("The Canva client ID must not be empty or contain whitespace.")
+        return normalized
+
 class McpTestApproval(BaseModel):
     model_config = ConfigDict(extra="forbid")
     confirmed: bool = False
@@ -309,10 +351,11 @@ class McpToolCall(BaseModel):
             raise ValueError("MCP tool arguments exceed the 64 KB limit.")
         return value
 
+
 class ChatRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     provider_id: str
-    message: str = Field(min_length=1, max_length=100000)
+    message: str = Field(min_length=1, max_length=MAX_CHAT_MESSAGE_CHARS)
     images: list[str] = Field(default_factory=list, max_length=3)
     system_prompt: str | None = Field(default=None, max_length=12000)
     temperature: float = Field(default=0.7, ge=0, le=2)
@@ -331,6 +374,7 @@ class SpeechSynthesisRequest(BaseModel):
     language: Literal["ar", "en"]
     text: str | None = Field(default=None, min_length=1, max_length=5000)
     segments: list[SpeechSynthesisSegment] = Field(default_factory=list, max_length=120)
+    engine: Literal["auto", "edge", "piper"] = "auto"
 
 
 class SpeechTranscriptionResponse(BaseModel):
@@ -369,7 +413,9 @@ class MicrocontrollerActionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     action: Literal[
         "status", "boards", "cores", "libraries", "search-cores", "search-libraries",
-        "update-index", "install-core", "install-library", "compile", "upload",
+        "installation-location", "set-install-location", "check-platform",
+        "update-index", "install-core", "install-library", "compile", "upload", "erase-flash",
+        "terminal", "terminal-status",
     ]
     project_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
     files: list[ProgrammingFile] = Field(default_factory=list, max_length=60)
@@ -377,7 +423,10 @@ class MicrocontrollerActionRequest(BaseModel):
     identifier: str | None = Field(default=None, max_length=180)
     fqbn: str | None = Field(default=None, max_length=300)
     port: str | None = Field(default=None, max_length=128)
+    location_path: str | None = Field(default=None, max_length=1024)
     additional_urls: list[str] = Field(default_factory=list, max_length=3)
+    shell: Literal["cmd", "powershell"] | None = None
+    command: str | None = Field(default=None, max_length=2_000)
 
 
 class GitHubRepositoryCloneRequest(BaseModel):
@@ -569,8 +618,10 @@ class OpenFilmSceneSource(BaseModel):
     def validate_openfilm_page(cls, value: str) -> str:
         if not re.search(r"<html\b", value, re.IGNORECASE):
             raise ValueError("Every OpenFilm scene must be a complete HTML page.")
-        if not re.search(r"window\.film\s*=", value) or not re.search(r"\bframe\s*\(", value):
-            raise ValueError("Every OpenFilm scene must implement window.film.frame(t).")
+        # HTML remains the artwork format. The writer adds a deterministic window.film fallback
+        # for slide pages that omit the protocol; START/END is handled by the W2M/4-compatible parser.
+        if not re.search(r"<(?:script|html|body|main|div|section)\b", value, re.IGNORECASE):
+            raise ValueError("Every OpenFilm scene must contain HTML content.")
         return value
 
 
@@ -629,7 +680,7 @@ PUBLIC_AUTH_PATHS = {
     "/api/auth/status", "/api/auth/register", "/api/auth/login",
     "/api/auth/github/device/start", "/api/auth/github/device/poll",
 }
-PUBLIC_API_PATHS = {"/api/images/embed", "/api/images/search"}
+PUBLIC_API_PATHS = {"/api/images/embed", "/api/images/search", "/api/motion/icons/search", "/api/aedifex/ai/chat"}
 
 
 def auth_settings() -> dict[str, bool]:
@@ -783,9 +834,12 @@ def get_mcp_connection(connection_id: str, user: dict[str, Any] | None) -> Any:
 
 def mcp_connection_config(row: Any) -> dict[str, Any]:
     encrypted_args = row["encrypted_args_json"]
+    endpoint = row["endpoint"]
+    if row["transport"] == "http" and is_canva_mcp_endpoint(endpoint):
+        endpoint = CANVA_MCP_ENDPOINT
     return {
         "transport": row["transport"],
-        "endpoint": row["endpoint"],
+        "endpoint": endpoint,
         "command": row["command"],
         "args": json.loads(decrypt_secret(encrypted_args)) if encrypted_args else json.loads(row["args_json"]),
         "headers": json.loads(decrypt_secret(row["encrypted_headers_json"])) if row["encrypted_headers_json"] else {},
@@ -793,23 +847,255 @@ def mcp_connection_config(row: Any) -> dict[str, Any]:
     }
 
 
+def is_canva_mcp_endpoint(endpoint: str) -> bool:
+    normalized = endpoint.strip().rstrip("/")
+    return normalized == CANVA_MCP_ENDPOINT or normalized in CANVA_MCP_LEGACY_ENDPOINTS
+
+
+def mcp_oauth_failure_detail(error: Exception) -> str:
+    message = str(error)
+    if isinstance(error, BaseExceptionGroup) and error.exceptions:
+        nested_errors = [item for item in error.exceptions if isinstance(item, Exception)]
+        if nested_errors:
+            return mcp_oauth_failure_detail(nested_errors[0])
+    if "state parameter mismatch" in message.lower():
+        return "Canva returned an invalid OAuth state. Start the Canva connection again."
+    if "authorization response issuer" in message.lower() and "mismatch" in message.lower():
+        return "Canva returned an unexpected OAuth issuer. Start the Canva connection again."
+    token_status = re.search(r"Token exchange failed \((\d{3})\)", message)
+    if token_status:
+        error_code = re.search(
+            r"""["']error["']\s*:\s*["'](invalid_grant|invalid_client|invalid_request|unauthorized_client|unsupported_grant_type|invalid_scope)["']""",
+            message,
+        )
+        if error_code and error_code.group(1) == "invalid_grant":
+            return (
+                f"Canva rejected the OAuth authorization code (HTTP {token_status.group(1)}, invalid_grant). "
+                "The code may have expired or already been used. Start a fresh Canva connection."
+            )
+        if error_code and error_code.group(1) == "invalid_client":
+            return (
+                f"Canva rejected this app's OAuth registration (HTTP {token_status.group(1)}, invalid_client). "
+                "Check the Client ID and Client Secret in Canva Developer Portal, then save them again in TaskFlow."
+            )
+        if error_code and error_code.group(1) == "invalid_request":
+            return (
+                f"Canva rejected the OAuth request (HTTP {token_status.group(1)}, invalid_request). "
+                "Check that the configured Canva app has Canva MCP enabled and the exact TaskFlow callback URL registered."
+            )
+        if error_code:
+            return (
+                f"Canva rejected the OAuth token request (HTTP {token_status.group(1)}, {error_code.group(1)}). "
+                "Start a fresh Canva connection."
+            )
+        return f"Canva rejected the OAuth token exchange (HTTP {token_status.group(1)}). Start a fresh Canva connection."
+    oauth_error = re.search(r"""["']error["']\s*:\s*["']([a-zA-Z0-9_-]{1,80})["']""", message)
+    if oauth_error:
+        return f"Canva OAuth failed with {oauth_error.group(1)}. Start the Canva connection again."
+    return f"Canva OAuth could not finish ({type(error).__name__}). Return to TaskFlow for details and retry."
+
+
+MCP_OAUTH_CALLBACKS: dict[str, dict[str, Any]] = {}
+
+
+class McpOAuthStorage:
+    def __init__(self, connection_id: str):
+        self.connection_id = connection_id
+
+    def _read(self) -> dict[str, Any]:
+        with db_connection() as db:
+            row = db.execute(
+                "SELECT encrypted_oauth_json FROM mcp_connections WHERE id = ?",
+                (self.connection_id,),
+            ).fetchone()
+        if row is None or not row["encrypted_oauth_json"]:
+            return {}
+        payload = json.loads(decrypt_secret(row["encrypted_oauth_json"]))
+        if not isinstance(payload, dict):
+            raise RuntimeError("The saved MCP authorization data is invalid.")
+        return payload
+
+    def _write(self, payload: dict[str, Any]) -> None:
+        encrypted = encrypt_secret(json.dumps(payload, ensure_ascii=False))
+        with db_connection() as db:
+            updated = db.execute(
+                "UPDATE mcp_connections SET encrypted_oauth_json = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (encrypted, self.connection_id),
+            )
+        if updated.rowcount != 1:
+            raise RuntimeError("The MCP connection was removed before its Canva authorization could be saved.")
+
+    async def get_tokens(self) -> Any:
+        payload = self._read().get("tokens")
+        return OAuthToken.model_validate(payload) if payload else None
+
+    async def set_tokens(self, tokens: Any) -> None:
+        payload = self._read()
+        payload["tokens"] = tokens.model_dump(mode="json", exclude_none=True)
+        self._write(payload)
+
+    async def get_client_info(self) -> Any:
+        payload = self._read().get("client_info")
+        return OAuthClientInformationFull.model_validate(payload) if payload else None
+
+    async def set_client_info(self, client_info: Any) -> None:
+        payload = self._read()
+        payload["client_info"] = client_info.model_dump(mode="json", exclude_none=True)
+        self._write(payload)
+
+    def has_canva_client_config(self) -> bool:
+        return self._read().get("canva_client_configured") is True
+
+    def set_canva_client_credentials(self, client_id: str, client_secret: str, callback_uri: str) -> None:
+        client_info = OAuthClientInformationFull.model_validate({
+            "client_id": client_id,
+            "client_secret": client_secret,
+            "token_endpoint_auth_method": "client_secret_basic",
+            "grant_types": ["authorization_code", "refresh_token"],
+            "response_types": ["code"],
+            "redirect_uris": [callback_uri],
+            "application_type": "native",
+            "issuer": CANVA_OAUTH_ISSUER,
+        })
+        payload = self._read()
+        payload["client_info"] = client_info.model_dump(mode="json", exclude_none=True)
+        payload["canva_client_configured"] = True
+        payload.pop("tokens", None)
+        self._write(payload)
+
+    def prepare_canva_client_info(self, callback_uri: str) -> None:
+        payload = self._read()
+        client_data = payload.get("client_info")
+        if not isinstance(client_data, dict):
+            raise RuntimeError("The saved Canva app credentials are incomplete. Save the Client ID and Secret again.")
+        client_info = OAuthClientInformationFull.model_validate(client_data)
+        if not client_info.client_secret:
+            raise RuntimeError("The saved Canva app secret is missing. Save the Client ID and Secret again.")
+        if client_info.issuer != CANVA_OAUTH_ISSUER:
+            payload.pop("tokens", None)
+        client_info = OAuthClientInformationFull.model_validate({
+            **client_info.model_dump(mode="json", exclude_none=True),
+            "issuer": CANVA_OAUTH_ISSUER,
+            "redirect_uris": [callback_uri],
+            "token_endpoint_auth_method": "client_secret_basic",
+        })
+        payload["client_info"] = client_info.model_dump(mode="json", exclude_none=True)
+        payload["canva_client_configured"] = True
+        self._write(payload)
+
+
+def mcp_canva_callback_uri() -> str:
+    return f"http://127.0.0.1:{API_PORT}/api/mcp/oauth/callback"
+
+
+@asynccontextmanager
+async def mcp_oauth_provider(row: Any, request: Request):
+    endpoint = str(row["endpoint"]).rstrip("/")
+    if row["transport"] != "http" or not is_canva_mcp_endpoint(endpoint):
+        yield None
+        return
+    if OAuthClientProvider is None or OAuthClientMetadata is None:
+        raise RuntimeError("Canva account linking requires the MCP SDK in the local backend.")
+    if os.getenv("VERCEL") == "1" or ENVIRONMENT == "production":
+        raise RuntimeError("Canva OAuth linking is available only in the local desktop app.")
+
+    request_host = (request.url.hostname or "").lower()
+    try:
+        local_request = request_host == "localhost" or ipaddress.ip_address(request_host).is_loopback
+    except ValueError:
+        local_request = False
+    if not local_request:
+        raise RuntimeError("Canva account linking requires the local TaskFlow backend.")
+
+    connection_id = str(row["id"])
+    if MCP_OAUTH_CALLBACKS:
+        raise RuntimeError("A Canva authorization is already in progress. Finish it before starting another connection.")
+    storage = McpOAuthStorage(connection_id)
+    if not storage.has_canva_client_config():
+        raise RuntimeError(
+            "Canva requires an app from the Canva Developer Portal. Save its Client ID and Client Secret "
+            "in TaskFlow, and register the displayed callback URL in that app before connecting."
+        )
+    callback_uri = mcp_canva_callback_uri()
+    storage.prepare_canva_client_info(callback_uri)
+    callback = asyncio.get_running_loop().create_future()
+    completion = asyncio.get_running_loop().create_future()
+    oauth_session: dict[str, Any] = {
+        "callback": callback,
+        "completion": completion,
+        "authorization_url": None,
+    }
+    MCP_OAUTH_CALLBACKS[connection_id] = oauth_session
+    async def open_authorization(authorization_url: str) -> None:
+        parsed = urlparse(authorization_url)
+        hostname = (parsed.hostname or "").lower()
+        if (
+            parsed.scheme != "https"
+            or not hostname
+            or not (hostname == "canva.com" or hostname.endswith(".canva.com"))
+            or parsed.username
+            or parsed.password
+        ):
+            raise MCPConnectionError("Canva returned an invalid authorization URL.")
+        oauth_session["authorization_url"] = authorization_url
+
+    async def receive_authorization() -> Any:
+        try:
+            return await asyncio.wait_for(asyncio.shield(callback), timeout=300)
+        except TimeoutError as exc:
+            raise MCPConnectionError("Timed out waiting for Canva authorization. Retry the connection test.") from exc
+
+    try:
+        metadata = OAuthClientMetadata(
+            client_name="AI TaskFlow",
+            redirect_uris=[callback_uri],
+            application_type="native",
+            token_endpoint_auth_method="client_secret_basic",
+        )
+        yield OAuthClientProvider(
+            server_url=CANVA_MCP_ENDPOINT,
+            client_metadata=metadata,
+            storage=storage,
+            redirect_handler=open_authorization,
+            callback_handler=receive_authorization,
+        )
+    finally:
+        if MCP_OAUTH_CALLBACKS.get(connection_id) is oauth_session:
+            MCP_OAUTH_CALLBACKS.pop(connection_id, None)
+        if not callback.done():
+            callback.cancel()
+        if not completion.done():
+            completion.set_result({"ok": False})
+
+
 def public_mcp_connection(row: Any) -> dict[str, Any]:
+    oauth_payload = (
+        json.loads(decrypt_secret(row["encrypted_oauth_json"]))
+        if row["encrypted_oauth_json"] else {}
+    )
+    endpoint = row["endpoint"]
+    if row["transport"] == "http" and is_canva_mcp_endpoint(endpoint):
+        endpoint = CANVA_MCP_ENDPOINT
     return {
         "id": row["id"],
         "name": row["name"],
         "transport": row["transport"],
-        "endpoint": row["endpoint"],
+        "endpoint": endpoint,
         "command": row["command"],
         "argument_count": len(
             json.loads(decrypt_secret(row["encrypted_args_json"]))
             if row["encrypted_args_json"] else json.loads(row["args_json"])
         ),
         "enabled": bool(row["enabled"]),
-        "has_auth": bool(row["encrypted_headers_json"] or row["encrypted_env_json"]),
+        "has_auth": bool(
+            row["encrypted_headers_json"] or row["encrypted_env_json"] or row["encrypted_oauth_json"]
+        ),
+        "canva_client_configured": oauth_payload.get("canva_client_configured") is True,
         "tool_count": len(json.loads(row["tools_json"])),
         "tools": json.loads(row["tools_json"]),
         "created_at": str(row["created_at"]),
     }
+
 
 
 def public_provider(row: Any) -> ProviderPublic:
@@ -1825,7 +2111,18 @@ async def require_user_session_for_multi_user_api(request: Request, call_next):
         if settings["local_only"]:
             if not request_is_loopback(request):
                 return JSONResponse(status_code=403, content={"detail": "This service is limited to this device."})
-        if path not in PUBLIC_AUTH_PATHS and path not in PUBLIC_API_PATHS and settings["multi_user_enabled"]:
+        oauth_callback_match = path == "/api/mcp/oauth/callback"
+        is_active_local_oauth_callback = bool(
+            request.method == "GET"
+            and oauth_callback_match
+            and request_is_loopback(request)
+        )
+        if (
+            path not in PUBLIC_AUTH_PATHS
+            and path not in PUBLIC_API_PATHS
+            and not is_active_local_oauth_callback
+            and settings["multi_user_enabled"]
+        ):
             user = session_user(bearer_token(request.headers.get("authorization")))
             if user is None:
                 return JSONResponse(status_code=401, content={"detail": "A valid user session is required."})
@@ -2519,6 +2816,7 @@ def delete_account_data(db: Any, user_id: str) -> None:
     db.execute("DELETE FROM providers WHERE user_id = ?", (user_id,))
     db.execute("DELETE FROM app_data WHERE user_id = ?", (user_id,))
     db.execute("DELETE FROM users WHERE id = ?", (user_id,))
+    delete_microcontroller_workspaces(user_id)
 
 
 @app.delete("/api/auth/account", status_code=204)
@@ -2664,10 +2962,27 @@ async def get_model_download_status(download_id: str):
     return download_status(download_id)
 
 
+@app.get("/api/downloads", dependencies=[Depends(require_api_token)])
+async def get_active_downloads():
+    return {"downloads": active_downloads()}
+
+
+@app.post("/api/downloads/{download_id}/cancel", dependencies=[Depends(require_api_token)])
+async def stop_download(download_id: str):
+    if not re.fullmatch(r"(?:[a-z0-9-]+-[a-f0-9]{32}|whisper|piper-(?:ar|en)|florence-2)", download_id):
+        raise HTTPException(status_code=404, detail="معرّف التنزيل غير معروف.")
+    if not cancel_download(download_id):
+        raise HTTPException(status_code=409, detail="اكتمل هذا التنزيل أو لم يعد يعمل.")
+    return {"id": download_id, "state": "cancelling"}
+
+
 @app.post("/api/w2m/vision/download", dependencies=[Depends(require_api_token)])
 async def download_w2m_vision_model():
     async with LOCAL_VISION_DOWNLOAD_LOCK:
-        result = await asyncio.to_thread(download_local_vision_model)
+        try:
+            result = await asyncio.to_thread(download_local_vision_model)
+        except DownloadCancelled as exc:
+            raise HTTPException(status_code=409, detail="تم إيقاف تنزيل نموذج Florence-2.") from exc
     return result
 
 
@@ -2714,6 +3029,80 @@ async def run_programming_command(
     )
 
 
+@app.get("/api/microcontrollers/live/{run_id}", dependencies=[Depends(require_api_token)])
+async def get_microcontroller_live_output(
+    run_id: str,
+    request: Request,
+):
+    if not re.fullmatch(r"[a-f0-9]{32}", run_id):
+        raise HTTPException(status_code=404, detail="معرّف جلسة الأوامر غير صالح.")
+    if not request_is_loopback(request):
+        raise HTTPException(status_code=403, detail="جلسة أوامر المتحكم متاحة من هذا الجهاز فقط.")
+    return get_microcontroller_live_run(run_id)
+
+
+@app.post("/api/microcontrollers/run/live", dependencies=[Depends(require_api_token)])
+async def run_microcontroller_command_live(
+    payload: MicrocontrollerActionRequest,
+    request: Request,
+    principal: dict[str, Any] | None = Depends(require_api_token),
+):
+    if not request_is_loopback(request):
+        raise HTTPException(status_code=403, detail="Microcontroller tools are only available from this device.")
+    settings = auth_settings()
+    is_admin = principal is not None and principal.get("role") == "admin"
+    if payload.action != "status" and settings["multi_user_enabled"] and not is_admin:
+        raise HTTPException(status_code=403, detail="Only the local administrator may manage hardware and install board tools.")
+    run_id = uuid.uuid4().hex
+    begin_microcontroller_live_run(run_id)
+
+    async def stream_live_output():
+        owner_id = principal["id"] if principal else None
+        arguments = payload.model_dump(exclude={"action"})
+        arguments["auto_install"] = not settings["multi_user_enabled"] or is_admin
+
+        def emit(text: str) -> None:
+            append_microcontroller_live_output(run_id, text)
+
+        async def execute():
+            try:
+                def callback(text: str) -> None:
+                    append_microcontroller_live_output(run_id, text)
+
+                def execute_action():
+                    run_arguments = dict(arguments)
+                    run_arguments["live_output_callback"] = callback
+                    return run_microcontroller_action(owner_id, payload.action, **run_arguments)
+
+                result = await asyncio.to_thread(execute_action)
+                finish_microcontroller_live_run(run_id, result, result.get("exit_code"))
+                for line in (result.get("output") or "").replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+                    if line:
+                        append_microcontroller_live_output(run_id, line + "\n")
+                append_microcontroller_live_output(run_id, f"__TASKFLOW_DONE__ exit_code={result.get('exit_code', -1)}\n")
+            except Exception as exc:
+                detail = getattr(exc, "detail", str(exc))
+                append_microcontroller_live_output(run_id, f"__TASKFLOW_ERROR__ {detail}\n")
+                finish_microcontroller_live_run(run_id, {"exit_code": -1, "output": str(detail), "timed_out": False}, -1)
+
+        task = asyncio.create_task(execute())
+        yield f"data: {json.dumps({'run_id': run_id, 'started': True})}\n\n"
+        last_line_count = 0
+        while True:
+            await asyncio.sleep(0.12)
+            state = get_microcontroller_live_run(run_id)
+            lines = state["lines"]
+            if len(lines) > last_line_count:
+                for line in lines[last_line_count:]:
+                    yield f"data: {json.dumps({'line': line})}\n\n"
+                last_line_count = len(lines)
+            if not state["running"] and task.done():
+                yield f"data: {json.dumps({'done': True, 'exit_code': state['exit_code'], 'result': state['result']})}\n\n"
+                break
+
+    return StreamingResponse(stream_live_output(), media_type="text/event-stream")
+
+
 @app.post("/api/microcontrollers/run", dependencies=[Depends(require_api_token)])
 async def run_microcontroller_command(
     payload: MicrocontrollerActionRequest,
@@ -2725,22 +3114,99 @@ async def run_microcontroller_command(
             status_code=403,
             detail="Microcontroller tools are only available from this device.",
         )
-    if payload.action != "status" and auth_settings()["multi_user_enabled"] and (
-        principal is None or principal.get("role") != "admin"
-    ):
+    settings = auth_settings()
+    is_admin = principal is not None and principal.get("role") == "admin"
+    if payload.action != "status" and settings["multi_user_enabled"] and not is_admin:
         raise HTTPException(
             status_code=403,
             detail="Only the local administrator may manage hardware and install board tools.",
         )
     owner_id = principal["id"] if principal else None
     arguments = payload.model_dump(exclude={"action"})
+    arguments["auto_install"] = not settings["multi_user_enabled"] or is_admin
+    try:
+        return await asyncio.to_thread(
+            run_microcontroller_action,
+            owner_id,
+            payload.action,
+            **arguments,
+        )
+    except DownloadCancelled as exc:
+        raise HTTPException(status_code=409, detail="تم إيقاف تنزيل Arduino CLI.") from exc
+
+
+@app.post("/api/microcontrollers/workspace", dependencies=[Depends(require_api_token)])
+async def open_microcontroller_workspace(
+    payload: ProgrammingWorkspaceRequest,
+    request: Request,
+    principal: dict[str, Any] | None = Depends(require_api_token),
+):
+    if not request_is_loopback(request):
+        raise HTTPException(status_code=403, detail="Microcontroller workspaces are only available from this device.")
+    owner_id = principal["id"] if principal else None
     return await asyncio.to_thread(
-        run_microcontroller_action,
+        initialize_project_workspace,
         owner_id,
-        payload.action,
-        **arguments,
+        payload.project_id,
+        [item.model_dump() for item in payload.files],
+        MICROCONTROLLER_WORKSPACE_ROOT,
     )
 
+
+@app.get("/api/microcontrollers/workspace/{project_id}", dependencies=[Depends(require_api_token)])
+async def get_microcontroller_workspace(
+    project_id: str,
+    request: Request,
+    principal: dict[str, Any] | None = Depends(require_api_token),
+):
+    if not request_is_loopback(request):
+        raise HTTPException(status_code=403, detail="Microcontroller workspaces are only available from this device.")
+    owner_id = principal["id"] if principal else None
+    return await asyncio.to_thread(
+        read_project_workspace,
+        owner_id,
+        project_id,
+        MICROCONTROLLER_WORKSPACE_ROOT,
+    )
+
+
+@app.put("/api/microcontrollers/workspace", dependencies=[Depends(require_api_token)])
+async def update_microcontroller_workspace(
+    payload: ProgrammingWorkspaceRequest,
+    request: Request,
+    principal: dict[str, Any] | None = Depends(require_api_token),
+):
+    if not request_is_loopback(request):
+        raise HTTPException(status_code=403, detail="Microcontroller workspaces are only available from this device.")
+    owner_id = principal["id"] if principal else None
+    return await asyncio.to_thread(
+        write_project_workspace,
+        owner_id,
+        payload.project_id,
+        [item.model_dump() for item in payload.files],
+        MICROCONTROLLER_WORKSPACE_ROOT,
+    )
+
+
+@app.post("/api/microcontrollers/launch-vscode/{project_id}", dependencies=[Depends(require_api_token)])
+async def launch_microcontroller_vscode(
+    project_id: str,
+    request: Request,
+    principal: dict[str, Any] | None = Depends(require_api_token),
+):
+    if not request_is_loopback(request):
+        raise HTTPException(status_code=403, detail="Opening a local editor is only available from this device.")
+    if auth_settings()["multi_user_enabled"] and (
+        principal is None or principal.get("role") != "admin"
+    ):
+        raise HTTPException(status_code=403, detail="Only the local administrator may install or launch desktop applications.")
+    owner_id = principal["id"] if principal else None
+    return await asyncio.to_thread(
+        launch_vscode_project,
+        owner_id,
+        project_id,
+        MICROCONTROLLER_WORKSPACE_ROOT,
+    )
 
 @app.post("/api/programming/launch-vscode/{project_id}", dependencies=[Depends(require_api_token)])
 async def launch_programming_vscode(
@@ -2761,7 +3227,10 @@ async def launch_programming_vscode(
             detail="Only the local administrator may install or launch desktop applications.",
         )
     owner_id = principal["id"] if principal else None
-    return await asyncio.to_thread(launch_vscode_project, owner_id, project_id)
+    try:
+        return await asyncio.to_thread(launch_vscode_project, owner_id, project_id)
+    except DownloadCancelled as exc:
+        raise HTTPException(status_code=409, detail="تم إيقاف تنزيل مثبّت VS Code.") from exc
 
 
 @app.post("/api/programming/workspace", dependencies=[Depends(require_api_token)])
@@ -3426,7 +3895,12 @@ def download_whisper_model():
         if (WHISPER_MODEL_DIR / name).is_file() and
         (WHISPER_MODEL_DIR / name).stat().st_size == expected
     )
-    begin_download("whisper", WHISPER_MODEL_SIZE_BYTES, min(existing_bytes, WHISPER_MODEL_SIZE_BYTES))
+    begin_download(
+        "whisper",
+        WHISPER_MODEL_SIZE_BYTES,
+        min(existing_bytes, WHISPER_MODEL_SIZE_BYTES),
+        label="تنزيل نموذج تحويل الكلام",
+    )
     try:
         snapshot_download(
             repo_id=WHISPER_MODEL_REPO,
@@ -3435,6 +3909,7 @@ def download_whisper_model():
             allow_patterns=list(WHISPER_MODEL_FILES),
             tqdm_class=huggingface_tqdm_class("whisper"),
         )
+        raise_if_download_cancelled("whisper")
     finally:
         finish_download("whisper", whisper_model_installed())
     if not whisper_model_installed():
@@ -3480,6 +3955,8 @@ async def download_piper_asset(
                     raise HTTPException(status_code=502, detail=f"تعذّر تنزيل ملف الصوت ({response.status_code}).")
                 with temporary_path.open("wb") as output:
                     async for chunk in response.aiter_bytes(1024 * 1024):
+                        if download_cancelled(download_id):
+                            raise DownloadCancelled("Download was stopped by the user.")
                         byte_count += len(chunk)
                         if byte_count > expected_size:
                             raise HTTPException(status_code=502, detail="حجم ملف الصوت أكبر من المتوقع؛ أُوقف التنزيل.")
@@ -3501,6 +3978,9 @@ async def download_piper_asset(
     except HTTPException:
         temporary_path.unlink(missing_ok=True)
         raise
+    except DownloadCancelled:
+        temporary_path.unlink(missing_ok=True)
+        raise
     except (httpx.HTTPError, OSError, json.JSONDecodeError) as exc:
         temporary_path.unlink(missing_ok=True)
         raise HTTPException(status_code=502, detail=f"تعذّر تنزيل ملفات الصوت والتحقق منها: {exc}") from exc
@@ -3509,7 +3989,7 @@ async def download_piper_asset(
 @app.get("/api/speech/status", dependencies=[Depends(require_api_token)])
 async def speech_status():
     return {
-        "engine": "Piper",
+        "engine": "Edge Neural (اتصال مطلوب) · Piper محلي (بديل بدون اتصال)",
         "voices": {
             language: {
                 "id": voice["id"],
@@ -3531,7 +4011,10 @@ async def speech_status():
 @app.post("/api/speech/transcription/download", dependencies=[Depends(require_api_token)])
 async def download_whisper_transcription_model():
     async with WHISPER_DOWNLOAD_LOCK:
-        await asyncio.to_thread(download_whisper_model)
+        try:
+            await asyncio.to_thread(download_whisper_model)
+        except DownloadCancelled as exc:
+            raise HTTPException(status_code=409, detail="تم إيقاف تنزيل نموذج تحويل الكلام.") from exc
     return {"engine": "Whisper base multilingual", "installed": True}
 
 
@@ -3596,7 +4079,12 @@ async def download_piper_voice(language: Literal["ar", "en"]):
                 )
                 if path.is_file() and path.stat().st_size == expected_size
             )
-            begin_download(download_id, voice["model_size"] + voice["config_size"], existing_bytes)
+            begin_download(
+                download_id,
+                voice["model_size"] + voice["config_size"],
+                existing_bytes,
+                label=f"تنزيل الصوت المحلي ({'العربية' if language == 'ar' else 'الإنجليزية'})",
+            )
             try:
                 if not model_path.is_file() or model_path.stat().st_size != voice["model_size"]:
                     await download_piper_asset(
@@ -3606,6 +4094,8 @@ async def download_piper_voice(language: Literal["ar", "en"]):
                     await download_piper_asset(
                         voice["config"], config_path, voice["config_size"], voice["config_sha1"], "sha1", download_id
                     )
+            except DownloadCancelled as exc:
+                raise HTTPException(status_code=409, detail="تم إيقاف تنزيل الصوت.") from exc
             finally:
                 finish_download(download_id, piper_voice_installed(language))
             load_piper_voice.cache_clear()
@@ -3681,30 +4171,51 @@ def synthesize_piper_segments_wav(
     return output.getvalue()
 
 
+async def synthesize_edge_mp3(language: str, text: str) -> bytes:
+    try:
+        import edge_tts
+    except ImportError as exc:
+        raise HTTPException(status_code=503, detail="محرك Edge Neural الصوتي غير مثبت على هذا الجهاز.") from exc
+    voice = "ar-EG-SalmaNeural" if language == "ar" else "en-US-AriaNeural"
+    communicate = edge_tts.Communicate(text, voice)
+    chunks = bytearray()
+    async for chunk in communicate.stream():
+        if chunk.get("type") == "audio" and isinstance(chunk.get("data"), bytes):
+            chunks.extend(chunk["data"])
+    if not chunks:
+        raise HTTPException(status_code=502, detail="لم يرجع محرك Edge Neural أي بيانات صوتية.")
+    return bytes(chunks)
+
+
 @app.post("/api/speech/synthesize", dependencies=[Depends(require_api_token)])
 async def synthesize_speech(payload: SpeechSynthesisRequest):
-    if not piper_voice_installed(payload.language):
-        raise HTTPException(
-            status_code=409,
-            detail="حمّل الصوت المحلي لهذه اللغة أولًا من لوحة المدرّب.",
-        )
     segments = [segment for segment in payload.segments if segment.text.strip()]
     if segments:
+        if payload.engine == "edge":
+            raise HTTPException(status_code=422, detail="Segmented narration requires the local Piper engine.")
         if sum(len(segment.text) for segment in segments) > 5000:
-            raise HTTPException(status_code=422, detail="نص التعليق الصوتي يتجاوز الحد المسموح.")
+            raise HTTPException(status_code=422, detail="Narration text exceeds the allowed length.")
         if sum(segment.pause_after_ms for segment in segments) > 60_000:
-            raise HTTPException(status_code=422, detail="إجمالي فترات الصمت يتجاوز الحد المسموح.")
+            raise HTTPException(status_code=422, detail="Narration pauses exceed the allowed duration.")
+        if not piper_voice_installed(payload.language):
+            raise HTTPException(status_code=409, detail="Download the local voice for this language first.")
         audio = await asyncio.to_thread(synthesize_piper_segments_wav, payload.language, segments)
-    elif payload.text and payload.text.strip():
-        audio = await asyncio.to_thread(synthesize_piper_wav, payload.language, payload.text.strip())
-    else:
-        raise HTTPException(status_code=422, detail="أرسل نص التعليق الصوتي أو مقاطعه.")
-    return Response(
-        content=audio,
-        media_type="audio/wav",
-        headers={"Cache-Control": "no-store"},
-    )
+        return Response(content=audio, media_type="audio/wav", headers={"Cache-Control": "no-store", "X-TaskFlow-Voice-Engine": "piper-local"})
 
+    text = (payload.text or "").strip()
+    if not text:
+        raise HTTPException(status_code=422, detail="Enter text or narration segments.")
+    if payload.engine in {"auto", "edge"}:
+        try:
+            audio = await synthesize_edge_mp3(payload.language, text)
+            return Response(content=audio, media_type="audio/mpeg", headers={"Cache-Control": "no-store", "X-TaskFlow-Voice-Engine": "edge-neural"})
+        except HTTPException:
+            if payload.engine == "edge":
+                raise
+    if not piper_voice_installed(payload.language):
+        raise HTTPException(status_code=409, detail="Download the local voice for this language first.")
+    audio = await asyncio.to_thread(synthesize_piper_wav, payload.language, text)
+    return Response(content=audio, media_type="audio/wav", headers={"Cache-Control": "no-store", "X-TaskFlow-Voice-Engine": "piper-local"})
 
 openfilm_host: asyncio.subprocess.Process | None = None
 openfilm_origin: str | None = None
@@ -3734,6 +4245,28 @@ def motion_project_for_user(project_id: str, principal: dict[str, Any] | None) -
 
 def saved_openfilm_project_id(project_dir: Path) -> str:
     return uuid.uuid5(uuid.NAMESPACE_URL, str(project_dir.resolve())).hex
+
+
+def normalize_saved_openfilm_directory(project_dir: Path, project_id: str, owner_id: str | None = None) -> Path:
+    if not project_dir.exists() or not project_dir.is_dir():
+        raise HTTPException(status_code=404, detail="The saved OpenFilm project folder is unavailable.")
+    project_root = (Path(__file__).resolve().parent / "data" / "openfilm" / "projects").resolve()
+    resolved = project_dir.resolve(strict=True)
+    if not resolved.is_relative_to(project_root):
+        raise HTTPException(status_code=404, detail="The saved OpenFilm project folder is outside the project library.")
+    if resolved.name.startswith("MOTION_TASKFLOW_"):
+        return resolved
+    stable_dir = project_root / f"MOTION_TASKFLOW_{project_id[:12]}"
+    if stable_dir.resolve(strict=False).exists() and stable_dir.resolve(strict=False) != resolved:
+        stable_dir_resolved = stable_dir.resolve(strict=True)
+        register_motion_project(project_id, stable_dir_resolved, owner_id)
+        return stable_dir_resolved
+    try:
+        resolved.rename(stable_dir)
+        register_motion_project(project_id, stable_dir.resolve(strict=True), owner_id)
+        return stable_dir.resolve(strict=True)
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=f"Could not create a stable OpenFilm project path: {exc}") from exc
 
 
 async def ensure_openfilm_studio() -> tuple[str, str]:
@@ -4100,6 +4633,77 @@ async def hydrate_openfilm_assets(project_dir: Path, project: OpenFilmProjectSou
     return {"repaired": repaired, "missing": missing, "assets": image_assets}
 
 
+def sanitize_openfilm_scene_html(html: str, width: int, height: int, duration: float) -> str:
+    sanitized = re.sub(r"<script\b[^>]*\bsrc=[^>]*>\s*</script\s*>", "", html, flags=re.IGNORECASE)
+    sanitized = re.sub(r"\s(?:autoplay|loop)\b", "", sanitized, flags=re.IGNORECASE)
+    sanitized = re.sub(r"@(?:keyframes|-webkit-keyframes)[\s\S]*?\}", "", sanitized, flags=re.IGNORECASE)
+    sanitized = re.sub(r"https?://example\.com/[^\"'\s>]+", "assets/taskflow-placeholder.svg", sanitized, flags=re.IGNORECASE)
+    if len(re.findall(r"\bwindow\s*\.\s*film\s*=", sanitized)) > 1:
+        sanitized, _ = re.subn(
+            r"""<script\b[^>]*>\s*window\s*\.\s*film\s*=\s*\{\s*duration\s*:\s*[\d.]+\s*,\s*width\s*:\s*\d+\s*,\s*height\s*:\s*\d+\s*,\s*frame\s*\(\s*t\s*\)\s*\{\s*document\.documentElement\.style\.setProperty\(\s*(['"])--time\1\s*,\s*String\(\s*t\s*\)\s*\)\s*;\s*\}\s*\}\s*;?\s*</script\s*>""",
+            "",
+            sanitized,
+            count=1,
+            flags=re.IGNORECASE,
+        )
+    if len(re.findall(r"\bwindow\s*\.\s*film\s*=", sanitized)) > 1:
+        raise HTTPException(status_code=422, detail="Each OpenFilm scene must define window.film only once.")
+    if not re.search(r"\bwindow\s*\.\s*film\s*=", sanitized):
+        fallback = f'<script>window.film={{duration:{duration:.3f},width:{width},height:{height},frame(t){{document.documentElement.style.setProperty("--time",String(t));}}}};</script>'
+        sanitized = re.sub(r"</body\s*>", fallback + "</body>", sanitized, count=1, flags=re.IGNORECASE)
+        if "<script>window.film" not in sanitized:
+            sanitized += fallback
+    sanitized = re.sub(
+        r"\bwindow\s*\.\s*film\s*=\s*\{([^}]*)\bduration\s*:\s*\d+(?:\.\d+)?",
+        lambda match: f"window.film={{{match.group(1)}duration:{duration:.3f}",
+        sanitized,
+        count=1,
+    )
+    return sanitized
+
+
+def sanitize_openfilm_film_html(html: str, width: int, height: int) -> str:
+    sanitized = re.sub(r"<script\b[^>]*>[\s\S]*?</script\s*>", "", html, flags=re.IGNORECASE)
+    if re.search(r"</?script\b", sanitized, flags=re.IGNORECASE):
+        raise HTTPException(status_code=422, detail="film.html contains an incomplete script element.")
+    sanitized = re.sub(r"<style\b[^>]*>[\s\S]*?</style\s*>", "", sanitized, flags=re.IGNORECASE)
+    sanitized = re.sub(r"<link\b[^>]*>", "", sanitized, flags=re.IGNORECASE)
+    sanitized, body_found = re.subn(
+        r"(<body\b[^>]*>)[\s\S]*?(</body\s*>)",
+        r"\1\2",
+        sanitized,
+        count=1,
+        flags=re.IGNORECASE,
+    )
+    if not body_found:
+        raise HTTPException(status_code=422, detail="film.html must contain a complete body element.")
+
+    viewport = f'<meta name="viewport" content="width={width}, height={height}">'
+    viewport_match = re.search(
+        r"<meta\b(?=[^>]*\bname\s*=\s*['\"]viewport['\"])[^>]*>",
+        sanitized,
+        flags=re.IGNORECASE,
+    )
+    if viewport_match:
+        tag = viewport_match.group(0)
+        if re.search(r"\bcontent\s*=", tag, flags=re.IGNORECASE):
+            tag = re.sub(
+                r"\bcontent\s*=\s*(['\"])[\s\S]*?\1",
+                f'content="width={width}, height={height}"',
+                tag,
+                count=1,
+                flags=re.IGNORECASE,
+            )
+        else:
+            tag = tag[:-1] + f' content="width={width}, height={height}">'
+        sanitized = sanitized[:viewport_match.start()] + tag + sanitized[viewport_match.end():]
+    else:
+        head_match = re.search(r"<head\b[^>]*>", sanitized, flags=re.IGNORECASE)
+        insertion_point = head_match.end() if head_match else 0
+        sanitized = sanitized[:insertion_point] + viewport + sanitized[insertion_point:]
+    return sanitized
+
+
 def write_openfilm_project_files(
     project_dir: Path,
     project: OpenFilmProjectSource,
@@ -4130,19 +4734,36 @@ def write_openfilm_project_files(
     for scene in project.scenes:
         target = project_dir / scene.file
         temporary = project_dir / f".{scene.file}.{uuid.uuid4().hex}.tmp"
-        temporary.write_text(scene.html, encoding="utf-8")
+        scene_html = sanitize_openfilm_scene_html(scene.html, project.width, project.height, scene.duration)
+        temporary.write_text(scene_html, encoding="utf-8")
         temporary.replace(target)
     for stale in project_dir.glob("scene-??.html"):
         if stale.name not in scene_names:
             stale.unlink(missing_ok=True)
 
-    film_html = project.film_html
+    film_html = sanitize_openfilm_film_html(project.film_html, project.width, project.height)
     if audio_name:
         audio_reference = re.compile(
             r"""(\bsrc\s*=\s*["'])(?:\./)?assets/voiceover\.[A-Za-z0-9]+(["'])""",
             re.IGNORECASE,
         )
         film_html = audio_reference.sub(rf"\1assets/{audio_name}\2", film_html)
+    film_html = re.sub(r"\s(?:autoplay|loop)\b", "", film_html, flags=re.IGNORECASE)
+    film_html = re.sub(r"<iframe\b[^>]*>(?:\s*</iframe\s*>)?", "", film_html, flags=re.IGNORECASE)
+    film_html = re.sub(r"<section\b[^>]*>\s*</section\s*>", "", film_html, flags=re.IGNORECASE)
+    scene_iframes = []
+    timeline_start = 0.0
+    for scene in project.scenes:
+        scene_iframes.append(
+            f'<iframe id="shot-{len(scene_iframes) + 1:02d}" src="{scene.file}#t=0,{scene.duration:.3f}" at="{timeline_start:.3f}"></iframe>'
+        )
+        timeline_start += scene.duration
+    scene_track = f"<section>{''.join(scene_iframes)}</section>"
+    body_match = re.search(r"<body\b[^>]*>", film_html, re.IGNORECASE)
+    if body_match:
+        film_html = film_html[:body_match.end()] + scene_track + film_html[body_match.end():]
+    else:
+        film_html += scene_track
     if audio_name and f"assets/{audio_name}" not in film_html:
         audio_markup = f'<section><audio src="assets/{audio_name}" volume="1"></audio></section>'
         film_html, inserted = re.subn(r"</body\s*>", f"{audio_markup}</body>", film_html, count=1, flags=re.IGNORECASE)
@@ -4158,6 +4779,12 @@ def write_openfilm_project_files(
         "scenes": [{"file": scene.file, "duration": scene.duration} for scene in project.scenes],
         "image_assets": list(merged_assets.values()),
     }
+    placeholder_svg = '''<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080"><defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="#171a2f"/><stop offset="1" stop-color="#6d50a7"/></linearGradient></defs><rect width="1920" height="1080" fill="url(#g)"/><circle cx="1460" cy="300" r="260" fill="#d8caab" opacity=".18"/><rect x="200" y="240" width="1520" height="600" rx="36" fill="#090c16" opacity=".28"/><text x="960" y="510" text-anchor="middle" fill="#f3efff" font-family="Arial" font-size="72">مقطع OpenFilm جاهز للتحرير</text><text x="960" y="590" text-anchor="middle" fill="#c9c2df" font-family="Arial" font-size="36">صورة بديلة محلية آمنة</text></svg>'''
+    assets_dir = project_dir / "assets"
+    assets_dir.mkdir(parents=True, exist_ok=True)
+    placeholder_path = assets_dir / "taskflow-placeholder.svg"
+    placeholder_path.write_text(placeholder_svg, encoding="utf-8")
+
     for filename, content in (
         ("film.html", film_html),
         (".taskflow-motion.json", json.dumps(metadata, ensure_ascii=False)),
@@ -4208,10 +4835,9 @@ async def open_motion_editor(
             raise HTTPException(status_code=415, detail="Unsupported voiceover format.")
 
     project_id = uuid.uuid4().hex
-    project_name = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', " ", project.title).strip(" .")[:48] or "Motion project"
     project_dir = (
         Path(__file__).resolve().parent / "data" / "openfilm" / "projects"
-        / f"MOTION AI TASKFLOW - {project_name} - {project_id[:8]}"
+        / f"MOTION_TASKFLOW_{project_id[:12]}"
     )
     project_dir.mkdir(parents=True, exist_ok=False)
     project_opened = False
@@ -4335,6 +4961,8 @@ async def open_saved_motion_project(
     principal: dict[str, Any] | None = Depends(require_api_token),
 ):
     project_dir = motion_project_for_user(project_id, principal)
+    owner_id = principal["id"] if principal else None
+    project_dir = normalize_saved_openfilm_directory(project_dir, project_id, owner_id)
     project_root = (Path(__file__).resolve().parent / "data" / "openfilm" / "projects").resolve()
     try:
         project_dir = project_dir.resolve(strict=True)
@@ -4561,9 +5189,12 @@ async def create_aedifex_scene(payload: dict[str, Any]):
 @app.post("/api/aedifex/ai/chat")
 async def aedifex_ai_chat(
     payload: dict[str, Any],
-    principal: dict[str, Any] | None = Depends(require_api_token),
+    request: Request,
 ):
+    if not request_is_loopback(request):
+        raise HTTPException(status_code=403, detail="AI TaskFlow 3D chat is only available from this device.")
     """Proxy Aedifex AI chat through the provider selected in AI TaskFlow."""
+    principal = None
     provider_id = payload.get("provider_id")
     scope, scope_values = provider_scope(principal)
     with db_connection() as db:
@@ -4950,6 +5581,34 @@ async def set_mcp_connection_enabled(
     return public_mcp_connection(updated)
 
 
+@app.put("/api/mcp/connections/{connection_id}/canva-credentials", dependencies=[Depends(require_api_token)])
+async def set_mcp_canva_credentials(
+    connection_id: str,
+    payload: McpCanvaCredentials,
+    request: Request,
+    principal: dict[str, Any] | None = Depends(require_api_token),
+):
+    row = get_mcp_connection(connection_id, principal)
+    if row["transport"] != "http" or not is_canva_mcp_endpoint(str(row["endpoint"])):
+        raise HTTPException(status_code=422, detail="Canva credentials can only be saved for the Canva MCP connection.")
+    if os.getenv("VERCEL") == "1" or ENVIRONMENT == "production" or not request_is_loopback(request):
+        raise HTTPException(status_code=403, detail="Canva app credentials can only be saved in the local desktop app.")
+    if MCP_OAUTH_CALLBACKS:
+        raise HTTPException(status_code=409, detail="Finish or cancel the current Canva authorization before changing its app credentials.")
+
+    McpOAuthStorage(connection_id).set_canva_client_credentials(
+        payload.client_id,
+        payload.client_secret.get_secret_value(),
+        mcp_canva_callback_uri(),
+    )
+    updated = get_mcp_connection(connection_id, principal)
+    return {
+        "configured": True,
+        "redirect_uri": mcp_canva_callback_uri(),
+        "connection": public_mcp_connection(updated),
+    }
+
+
 @app.delete("/api/mcp/connections/{connection_id}", status_code=204, dependencies=[Depends(require_api_token)])
 async def delete_mcp_connection(
     connection_id: str,
@@ -4961,31 +5620,131 @@ async def delete_mcp_connection(
     return Response(status_code=204)
 
 
+@app.get("/api/mcp/oauth/callback")
+async def complete_mcp_oauth_callback(request: Request):
+    if not request_is_loopback(request):
+        raise HTTPException(status_code=403, detail="The MCP authorization callback is available only on this device.")
+    active_sessions = [
+        session for session in MCP_OAUTH_CALLBACKS.values()
+        if not session["callback"].done()
+    ]
+    if len(active_sessions) > 1:
+        raise HTTPException(status_code=409, detail="More than one MCP authorization is active. Return to TaskFlow and retry.")
+    oauth_session = active_sessions[0] if active_sessions else None
+    callback = oauth_session.get("callback") if oauth_session else None
+    if callback is None or callback.done():
+        raise HTTPException(status_code=409, detail="No active MCP authorization is waiting for this callback.")
+
+    query = request.query_params
+    code = query.get("code", "")
+    state = query.get("state", "")
+    issuer = query.get("iss")
+    oauth_error = query.get("error")
+    if oauth_error:
+        callback.set_exception(MCPConnectionError("Canva authorization was not approved."))
+        return Response(
+            "<!doctype html><title>Canva authorization</title><p>Authorization was not completed. Return to TaskFlow.</p>",
+            status_code=400,
+            media_type="text/html",
+            headers={"Cache-Control": "no-store"},
+        )
+    if not code or not state or len(code) > 4096 or len(state) > 512 or (issuer and len(issuer) > 2000):
+        raise HTTPException(status_code=400, detail="The MCP authorization callback is missing required values.")
+    if AuthorizationCodeResult is None:
+        raise HTTPException(status_code=503, detail="The MCP SDK is unavailable.")
+
+    callback.set_result(AuthorizationCodeResult(code=code, state=state, iss=issuer))
+    completion = oauth_session.get("completion")
+    if completion is None:
+        raise HTTPException(status_code=500, detail="The MCP authorization flow could not be completed.")
+    try:
+        outcome = await asyncio.wait_for(asyncio.shield(completion), timeout=120)
+    except TimeoutError:
+        return Response(
+            "<!doctype html><meta charset=utf-8><title>Canva authorization</title>"
+            "<p>Canva approval was received. TaskFlow is still finishing the connection; return to TaskFlow to check its status.</p>",
+            status_code=504,
+            media_type="text/html",
+            headers={"Cache-Control": "no-store"},
+        )
+    if not outcome.get("ok"):
+        detail = escape(str(outcome.get("error") or "TaskFlow could not finish loading Canva tools."))
+        return Response(
+            "<!doctype html><meta charset=utf-8><title>Canva authorization</title>"
+            f"<p>Canva approval was received, but TaskFlow could not finish: {detail}</p>"
+            "<p>Return to TaskFlow and retry the Canva connection.</p>",
+            status_code=502,
+            media_type="text/html",
+            headers={"Cache-Control": "no-store"},
+        )
+    return Response(
+        "<!doctype html><meta charset=utf-8><title>Canva authorization</title>"
+        "<p>Canva is connected and its tools are ready. You can return to TaskFlow.</p>",
+        media_type="text/html",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.get("/api/mcp/connections/{connection_id}/oauth-status", dependencies=[Depends(require_api_token)])
+async def get_mcp_oauth_status(
+    connection_id: str,
+    principal: dict[str, Any] | None = Depends(require_api_token),
+):
+    get_mcp_connection(connection_id, principal)
+    oauth_session = MCP_OAUTH_CALLBACKS.get(connection_id)
+    return {
+        "waiting": oauth_session is not None,
+        "authorization_url": oauth_session.get("authorization_url") if oauth_session else None,
+    }
+
+
 @app.post("/api/mcp/connections/{connection_id}/test", dependencies=[Depends(require_api_token)])
 async def test_mcp_connection(
     connection_id: str,
     payload: McpTestApproval,
+    request: Request,
     principal: dict[str, Any] | None = Depends(require_api_token),
 ):
     if not payload.confirmed:
         raise HTTPException(status_code=428, detail="Confirm before starting or connecting to an MCP server.")
     row = get_mcp_connection(connection_id, principal)
+    oauth_session = None
     try:
-        async with connect_mcp(mcp_connection_config(row)) as client:
-            tools = [public_tool(tool) for tool in (await client.list_tools()).tools[:100]]
-            server_info = client.server_info
+        async with mcp_oauth_provider(row, request) as auth_provider:
+            oauth_session = MCP_OAUTH_CALLBACKS.get(connection_id)
+            try:
+                async with connect_mcp(mcp_connection_config(row), auth_provider=auth_provider) as client:
+                    tools = [public_tool(tool) for tool in (await client.list_tools()).tools[:100]]
+                    server_info = client.server_info
+            except Exception as exc:
+                if oauth_session and not oauth_session["completion"].done():
+                    oauth_session["completion"].set_result(
+                        {"ok": False, "error": mcp_oauth_failure_detail(exc)}
+                    )
+                raise
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if oauth_session and not oauth_session["completion"].done():
+            oauth_session["completion"].set_result({"ok": False, "error": mcp_oauth_failure_detail(exc)})
+        detail = mcp_oauth_failure_detail(exc) if oauth_session else str(exc)
+        raise HTTPException(status_code=422, detail=detail) from exc
     except RuntimeError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+        if oauth_session and not oauth_session["completion"].done():
+            oauth_session["completion"].set_result({"ok": False, "error": mcp_oauth_failure_detail(exc)})
+        detail = mcp_oauth_failure_detail(exc) if oauth_session else str(exc)
+        raise HTTPException(status_code=503, detail=detail) from exc
     except MCPConnectionError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+        if oauth_session and not oauth_session["completion"].done():
+            oauth_session["completion"].set_result({"ok": False, "error": mcp_oauth_failure_detail(exc)})
+        detail = mcp_oauth_failure_detail(exc) if oauth_session else str(exc)
+        raise HTTPException(status_code=502, detail=detail) from exc
     tools_json = json.dumps(tools, ensure_ascii=False)
     with db_connection() as db:
         db.execute(
             "UPDATE mcp_connections SET tools_json = ?, enabled = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
             (tools_json, connection_id),
         )
+    if oauth_session and not oauth_session["completion"].done():
+        oauth_session["completion"].set_result({"ok": True})
     return {
         "ok": True,
         "server_name": server_info.name if server_info else row["name"],
@@ -4995,24 +5754,49 @@ async def test_mcp_connection(
 
 
 @app.get("/api/mcp/tools", dependencies=[Depends(require_api_token)])
-async def list_enabled_mcp_tools(principal: dict[str, Any] | None = Depends(require_api_token)):
+async def list_enabled_mcp_tools(
+    server_ids: list[str] = Query(default=[]),
+    full: bool = False,
+    principal: dict[str, Any] | None = Depends(require_api_token),
+):
+    if len(server_ids) > 20 or any(not server_id or len(server_id) > 100 for server_id in server_ids):
+        raise HTTPException(status_code=422, detail="Select no more than 20 valid MCP connections.")
     scope, values = mcp_scope(principal)
+    selected_scope = ""
+    selected_values: tuple[Any, ...] = ()
+    if server_ids:
+        selected_values = tuple(dict.fromkeys(server_ids))
+        selected_scope = " AND id IN (" + ",".join("?" for _ in selected_values) + ")"
     with db_connection() as db:
         rows = db.execute(
-            f"SELECT id, name, transport, tools_json FROM mcp_connections WHERE {scope} AND enabled = 1",
-            values,
+            f"SELECT id, name, transport, tools_json FROM mcp_connections WHERE {scope} AND enabled = 1{selected_scope}",
+            (*values, *selected_values),
         ).fetchall()
     connections: list[dict[str, Any]] = []
     for row in rows:
         connection = {"server_id": row["id"], "server_name": row["name"], "transport": row["transport"], "tools": []}
         for tool in json.loads(row["tools_json"]):
             connection["tools"].append(tool)
-            if len(json.dumps(connections + [connection], ensure_ascii=False)) > 4_000:
+            serialized_size = len(json.dumps(
+                connections + [connection],
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ).encode("utf-8"))
+            if (server_ids or full) and serialized_size > MAX_MCP_TOOL_CATALOG_BYTES:
+                raise HTTPException(
+                    status_code=413,
+                    detail="Selected MCP tool metadata exceeds 256 KB. Reduce the selected servers or their tool descriptions.",
+                )
+            if not server_ids and not full and serialized_size > 4 * 1024:
                 connection["tools"].pop()
                 break
         if connection["tools"]:
             connections.append(connection)
-        if len(json.dumps(connections, ensure_ascii=False)) > 4_000:
+        if not server_ids and not full and len(json.dumps(
+            connections,
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ).encode("utf-8")) > 4 * 1024:
             break
     return {"connections": connections}
 
@@ -5021,6 +5805,7 @@ async def list_enabled_mcp_tools(principal: dict[str, Any] | None = Depends(requ
 async def call_mcp_tool(
     connection_id: str,
     payload: McpToolCall,
+    request: Request,
     principal: dict[str, Any] | None = Depends(require_api_token),
 ):
     if not payload.confirmed:
@@ -5032,8 +5817,9 @@ async def call_mcp_tool(
     if not any(tool.get("name") == payload.tool_name for tool in known_tools):
         raise HTTPException(status_code=404, detail="The requested tool is not in the tested MCP tool list.")
     try:
-        async with connect_mcp(mcp_connection_config(row)) as client:
-            result = await client.call_tool(payload.tool_name, payload.arguments)
+        async with mcp_oauth_provider(row, request) as auth_provider:
+            async with connect_mcp(mcp_connection_config(row), auth_provider=auth_provider) as client:
+                result = await client.call_tool(payload.tool_name, payload.arguments)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except RuntimeError as exc:
@@ -5041,6 +5827,7 @@ async def call_mcp_tool(
     except MCPConnectionError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     return bounded_tool_result(result)
+
 
 
 @app.get("/api/providers", response_model=list[ProviderPublic], dependencies=[Depends(require_api_token)])
@@ -5485,10 +6272,265 @@ async def list_models(
             detail="Could not list models. The provider may not support the /models endpoint.",
         ) from exc
 
+def _sanitize_iconify_svg(svg: str) -> str | None:
+    if len(svg) > 256_000 or "<!DOCTYPE" in svg.upper() or "<!ENTITY" in svg.upper():
+        return None
+    try:
+        parsed = ElementTree.fromstring(svg)
+    except ElementTree.ParseError:
+        return None
+
+    svg_namespace = "http://www.w3.org/2000/svg"
+    allowed_tags = {"svg", "g", "path", "rect", "circle", "ellipse", "line", "polyline", "polygon"}
+    allowed_attributes = {
+        "viewBox", "width", "height", "d", "fill", "fill-opacity", "fill-rule",
+        "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit",
+        "stroke-dasharray", "stroke-dashoffset", "stroke-opacity", "x", "y", "cx", "cy",
+        "r", "rx", "ry", "x1", "x2", "y1", "y2", "points", "opacity", "clip-rule",
+        "transform", "vector-effect",
+    }
+    numeric_attributes = {
+        "width", "height", "fill-opacity", "stroke-width", "stroke-miterlimit",
+        "stroke-dashoffset", "stroke-opacity", "x", "y", "cx", "cy", "r", "rx", "ry",
+        "x1", "x2", "y1", "y2", "opacity",
+    }
+    path_data = re.compile(r"^[MmLlHhVvCcSsQqTtAaZz0-9eE+.,\-\s]+$")
+    numeric_data = re.compile(r"^[0-9eE+.,\-\s]+$")
+    transform_data = re.compile(
+        r"^(?:(?:matrix|translate|scale|rotate|skewX|skewY)\([0-9eE+.,\-\s]+\)\s*)+$"
+    )
+    color_data = re.compile(r"^(?:none|currentColor|#[0-9a-fA-F]{3,8}|[a-zA-Z]{1,24})$")
+
+    node_count = 0
+
+    def clean_element(source: ElementTree.Element, depth: int = 0) -> ElementTree.Element | None:
+        nonlocal node_count
+        node_count += 1
+        if depth > 64 or node_count > 3000:
+            return None
+        tag = source.tag.rsplit("}", 1)[-1] if isinstance(source.tag, str) else ""
+        if tag not in allowed_tags:
+            return None
+        clean = ElementTree.Element(f"{{{svg_namespace}}}{tag}")
+        for raw_name, value in source.attrib.items():
+            name = raw_name.rsplit("}", 1)[-1]
+            if name not in allowed_attributes or len(value) > 100_000:
+                continue
+            valid = (
+                bool(numeric_data.fullmatch(value)) if name in numeric_attributes
+                else bool(path_data.fullmatch(value)) if name in {"d", "points"}
+                else bool(transform_data.fullmatch(value)) if name == "transform"
+                else bool(color_data.fullmatch(value)) if name in {"fill", "stroke"}
+                else bool(numeric_data.fullmatch(value)) if name == "viewBox"
+                else value in {"butt", "round", "square", "miter", "bevel", "nonzero", "evenodd", "none"}
+            )
+            if valid:
+                clean.set(name, value)
+        for child in source:
+            clean_child = clean_element(child, depth + 1)
+            if clean_child is not None:
+                clean.append(clean_child)
+        return clean
+
+    root_tag = parsed.tag.rsplit("}", 1)[-1] if isinstance(parsed.tag, str) else ""
+    if root_tag != "svg":
+        return None
+    cleaned = clean_element(parsed)
+    if cleaned is None or not cleaned.get("viewBox"):
+        return None
+    cleaned.set("width", "1em")
+    cleaned.set("height", "1em")
+    ElementTree.register_namespace("", svg_namespace)
+    return ElementTree.tostring(cleaned, encoding="unicode", short_empty_elements=True)
+
+
+@app.get("/api/motion/icons/search")
+async def search_motion_icons(query: str = "", limit: int = 12):
+    query = query.strip()[:100]
+    if len(query) < 2:
+        raise HTTPException(status_code=422, detail="Enter at least two characters to search for icons.")
+
+    limit = max(1, min(limit, 12))
+    search_queries = _motion_iconify_search_queries(query)
+    if not search_queries:
+        raise HTTPException(status_code=422, detail="The search phrase does not contain a searchable icon concept.")
+
+    headers = {"User-Agent": "AI-TaskFlow/1.0 (local motion icon search)"}
+    async with httpx.AsyncClient(timeout=15, follow_redirects=False, headers=headers) as client:
+        search_responses = await asyncio.gather(*(
+            client.get("https://api.iconify.design/search", params={"query": search_query, "limit": 64})
+            for search_query in search_queries
+        ), return_exceptions=True)
+
+        candidates_by_id: dict[str, dict[str, Any]] = {}
+        search_errors = []
+        for search_rank, result in enumerate(search_responses):
+            if isinstance(result, asyncio.CancelledError):
+                raise result
+            if isinstance(result, Exception):
+                search_errors.append(result)
+                continue
+            try:
+                result.raise_for_status()
+                catalog = result.json()
+            except (httpx.HTTPError, json.JSONDecodeError) as exc:
+                search_errors.append(exc)
+                continue
+
+            if not isinstance(catalog, dict) or not isinstance(catalog.get("icons"), list) or not isinstance(catalog.get("collections"), dict):
+                search_errors.append(ValueError("Iconify returned an invalid search response."))
+                continue
+
+            for result_rank, icon_id in enumerate(catalog["icons"]):
+                if not isinstance(icon_id, str) or ":" not in icon_id:
+                    continue
+                prefix, name = icon_id.split(":", 1)
+                if not re.fullmatch(r"[a-z0-9-]+", prefix) or not re.fullmatch(r"[a-z0-9-]+", name):
+                    continue
+                collection = catalog["collections"].get(prefix)
+                if not isinstance(collection, dict):
+                    continue
+                license_data = collection.get("license")
+                if not isinstance(license_data, dict) or not isinstance(license_data.get("title"), str):
+                    continue
+
+                title_tokens = set(name.split("-"))
+                matches = _motion_icon_query_match_count(query, title_tokens)
+                score = matches * 100 - search_rank * 4 - result_rank / 100
+                candidate = candidates_by_id.get(icon_id)
+                if candidate is not None and candidate["score"] >= score:
+                    continue
+
+                author_data = collection.get("author")
+                license_url = license_data.get("url") if isinstance(license_data.get("url"), str) else ""
+                source_url = f"https://icon-sets.iconify.design/{prefix}/"
+                candidates_by_id[icon_id] = {
+                    "id": icon_id,
+                    "title": name.replace("-", " "),
+                    "collection": collection.get("name") if isinstance(collection.get("name"), str) else prefix,
+                    "author": author_data.get("name") if isinstance(author_data, dict) and isinstance(author_data.get("name"), str) else "",
+                    "license": license_data["title"],
+                    "licenseUrl": license_url if license_url.startswith("https://") else source_url,
+                    "sourceUrl": source_url,
+                    "prefix": prefix,
+                    "name": name,
+                    "score": score,
+                }
+
+        if not candidates_by_id and search_errors and len(search_errors) == len(search_responses):
+            raise HTTPException(status_code=502, detail="Unable to search the Iconify icon library.") from search_errors[0]
+
+        candidates = sorted(candidates_by_id.values(), key=lambda candidate: (-candidate["score"], candidate["id"]))
+
+    async def fetch_icon(client: httpx.AsyncClient, candidate: dict[str, Any]) -> dict[str, str] | None:
+        try:
+            response = await client.get(
+                f"https://api.iconify.design/{candidate['prefix']}/{candidate['name']}.svg",
+            )
+            response.raise_for_status()
+        except httpx.HTTPError:
+            return None
+        svg = _sanitize_iconify_svg(response.text)
+        if not svg:
+            return None
+        return {key: value for key, value in candidate.items() if key not in {"prefix", "name", "score"}} | {"svg": svg}
+
+    fetch_candidates = candidates[:min(max(limit * 3, limit), 24)]
+    async with httpx.AsyncClient(timeout=10, follow_redirects=False, headers=headers) as client:
+        results = await asyncio.gather(*(fetch_icon(client, candidate) for candidate in fetch_candidates))
+
+    icons = [item for item in results if item is not None][:limit]
+    if fetch_candidates and not icons:
+        raise HTTPException(status_code=502, detail="Iconify did not return any usable SVG icons.")
+    return {
+        "results": icons,
+        "source": "iconify",
+        "queries": search_queries,
+        "matched": len(icons),
+        "fallback": not bool(icons),
+    }
+
+
+def _motion_iconify_search_queries(query: str) -> list[str]:
+    normalized = unicodedata.normalize("NFKC", query).lower()
+    arabic_aliases = {
+        "لوح شمسي": "solar panel",
+        "الواح شمسية": "solar panel",
+        "ألواح شمسية": "solar panel",
+        "بطارية": "battery",
+        "بطاريات": "battery",
+        "تخزين الطاقة": "energy storage",
+        "منزل": "house",
+        "المنزل": "house",
+        "بيت": "house",
+        "البيت": "house",
+        "كهرباء": "electricity",
+        "الكهرباء": "electricity",
+        "طاقة شمسية": "solar energy",
+        "الطاقة الشمسية": "solar energy",
+        "الشمس": "sun",
+    }
+    for arabic, english in sorted(arabic_aliases.items(), key=lambda item: len(item[0]), reverse=True):
+        normalized = normalized.replace(arabic, english)
+
+    ignored = {
+        "a", "an", "and", "asset", "assets", "clipart", "graphic", "graphics", "icon",
+        "icons", "illustration", "illustrations", "image", "images", "of", "picture",
+        "pictures", "symbol", "symbols", "svg", "the", "vector", "with", "for",
+    }
+    tokens = [
+        token for token in re.findall(r"[a-z0-9]+", normalized)
+        if token not in ignored and len(token) > 1
+    ]
+    if not tokens:
+        return []
+
+    phrase = " ".join(dict.fromkeys(tokens))
+    concepts = {
+        "solar": ["solar energy", "solar cell"],
+        "panel": ["solar panel"],
+        "battery": ["battery energy", "energy storage"],
+        "storage": ["energy storage", "electricity storage"],
+        "house": ["house electricity", "home electricity", "home energy"],
+        "home": ["home electricity", "house electricity", "house energy"],
+        "electricity": ["home electricity", "house electricity", "lightning"],
+        "power": ["electricity", "lightning"],
+    }
+    queries = [phrase]
+    for token in tokens:
+        queries.extend(concepts.get(token, []))
+    if len(tokens) > 1:
+        queries.extend(tokens)
+    return list(dict.fromkeys(query for query in queries if len(query) >= 2))[:5]
+
+
+def _motion_icon_query_match_count(query: str, icon_tokens: set[str]) -> int:
+    tokens = set(_motion_iconify_search_queries(query)[0].split())
+    aliases = {
+        "house": {"house", "home"},
+        "home": {"house", "home"},
+        "electricity": {"electricity", "electric", "lightning", "power"},
+        "electric": {"electricity", "electric", "lightning", "power"},
+        "solar": {"solar", "photovoltaic"},
+        "panel": {"panel", "module"},
+        "storage": {"storage", "energy"},
+    }
+    return sum(bool(aliases.get(token, {token}) & icon_tokens) for token in tokens)
+
+
 @app.get("/api/images/embed")
 async def embed_commons_image(url: str):
     parsed = urlparse(url)
-    allowed_hosts = {"commons.wikimedia.org", "upload.wikimedia.org", "thumb.wikimedia.org", "upload.wikimedia.org"}
+    allowed_hosts = {
+        "commons.wikimedia.org",
+        "upload.wikimedia.org",
+        "thumb.wikimedia.org",
+        "api.openverse.org",
+        "live.staticflickr.com",
+        "images.unsplash.com",
+        "images.pexels.com",
+        "cdn.pixabay.com",
+    }
     if parsed.scheme != "https" or parsed.hostname not in allowed_hosts:
         raise HTTPException(status_code=400, detail="رابط Ø§Ù„ØµÙˆرة ØºÙŠر Ù…Ø¯Ø¹ÙˆÙ….")
     try:
@@ -5571,6 +6613,51 @@ async def search_commons_images(query: str = "", limit: int = 8):
         normalized_query = normalized_query.replace(arabic, english.lower())
     query = " ".join(normalized_query.split())
     limit = max(1, min(limit, 24))
+
+    openverse_params = {"q": query, "page_size": limit, "mature": "false"}
+    try:
+        async with httpx.AsyncClient(timeout=15, follow_redirects=True, headers={
+            "User-Agent": "AI-TaskFlow/1.0 (local Openverse image search)",
+        }) as client:
+            response = await client.get("https://api.openverse.org/v1/images/", params=openverse_params)
+            response.raise_for_status()
+            openverse_data = response.json()
+        openverse_results = openverse_data.get("results") if isinstance(openverse_data, dict) else None
+        if isinstance(openverse_results, list) and openverse_results:
+            pages = {}
+            for index, item in enumerate(openverse_results[:limit], start=1):
+                if not isinstance(item, dict):
+                    continue
+                thumburl = item.get("thumbnail") or item.get("url")
+                if not isinstance(thumburl, str) or not thumburl:
+                    continue
+                title = item.get("title") if isinstance(item.get("title"), str) else "Openverse image"
+                source_url = item.get("foreign_landing_url") or item.get("detail_url") or item.get("url")
+                creator = item.get("creator") if isinstance(item.get("creator"), str) else ""
+                license_name = item.get("license")
+                license_version = item.get("license_version")
+                license_label = " ".join(part for part in (str(license_name or ""), str(license_version or "")) if part)
+                width = item.get("width") if isinstance(item.get("width"), int) else 480
+                height = item.get("height") if isinstance(item.get("height"), int) else 360
+                pages[str(item.get("id") or index)] = {
+                    "pageid": index,
+                    "title": title,
+                    "imageinfo": [{
+                        "thumburl": thumburl,
+                        "descriptionurl": source_url if isinstance(source_url, str) else thumburl,
+                        "thumbwidth": width,
+                        "thumbheight": height,
+                        "extmetadata": {
+                            "ObjectName": {"value": title},
+                            "LicenseShortName": {"value": license_label},
+                            "Artist": {"value": creator},
+                        },
+                    }],
+                }
+            if pages:
+                return {"query": {"pages": pages}, "source": "openverse"}
+    except (httpx.HTTPError, json.JSONDecodeError):
+        pass
 
     params = {
         "action": "query",

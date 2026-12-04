@@ -15,9 +15,9 @@ import {
   Sparkles,
   Video,
 } from "lucide-react";
-import { API_BASE, deviceApiFetch as apiFetch } from "./api";
+import { API_BASE, apiFetch } from "./api";
 import { useLanguage } from "./localization";
-import { analyzeImageWithFlorence, imageCapability } from "./localVision";
+import { imageCapability } from "./visionCapability";
 import "./ContentEditingStudio.css";
 
 type Provider = { id: string; name: string; model: string; is_default: boolean };
@@ -198,7 +198,7 @@ const COPY: Record<string, string> = {
   "ارفع حتى 3 صور تملك حق استخدامها (4 ميغابايت للصورة).": "Upload up to 3 images you have rights to use (4 MB each).",
   "اختر صورًا": "Choose images",
   "إزالة الصورة": "Remove image",
-  "ستُرسل الصور للمزوّد لدعم الرؤية. إذا لم يدعم الصور، سيحللها Florence-2 محليًا.": "Images are sent to the provider when it supports vision. Otherwise, Florence-2 analyzes them locally.",
+  "يجب أن يدعم المزوّد المختار تحليل الصور؛ تُرسل الصور إليه مباشرة ولا تُنزّل المنصة نموذجًا محليًا.": "The selected provider must support image analysis. Images are sent directly to it; no local model is downloaded.",
   "تم إنشاء خطة المونتاج.": "The edit plan is ready.",
   "لا يوجد صوت Piper محلي لهذه اللغة. نزّل الصوت من استوديو مدرّب المحادثة ثم أعد المحاولة.": "No local Piper voice is installed for this language. Download one from Speaking Trainer and try again.",
   "تعذّر إنشاء التعليق الصوتي المحلي.": "Could not generate local voice-over.",
@@ -537,54 +537,30 @@ export default function ContentEditingStudio({
       const selectedProvider = providers.find((item) => item.id === providerId);
       if (!selectedProvider) throw new Error(tr("اختر مزوّدًا", language));
       const capability = imageCapability(selectedProvider.model);
-      const imageDescriptions = capability === "no"
-        ? await Promise.all(images.map(async (image) => ({
-          name: image.name,
-          description: await analyzeImageWithFlorence(image.dataUrl),
-        })))
-        : [];
+      const visionProvider = images.length && capability === "no"
+        ? providers.find((item) => imageCapability(item.model) === "yes")
+        : selectedProvider;
+      if (images.length && !visionProvider) {
+        throw new Error(tr("اختر مزوّدًا يدعم تحليل الصور أو أضف مزوّد رؤية إلى حسابك.", language));
+      }
       const videoContext = selectedVideos.length
         ? `\nVideo references from official platform search/embed APIs (preview links only; do not download or imply permission to reuse):\n${selectedVideos.map((video) =>
           `- ${video.title} (${video.platform}${video.license ? `, ${video.license}` : ""}) — ${video.url}${video.channel ? ` — ${video.channel}` : ""}${video.note ? ` — User-provided scene note: ${video.note}` : ""}`).join("\n")}`
         : "";
-      const message = `Create a practical footage-first edit decision list, not motion graphics or animated scenes. Type: ${language === "en" ? TYPE_ENGLISH[contentType] : selectedType?.label}. Platform: ${platform}. Aspect ratio: ${ratio}. Target length: ${duration} seconds. On-screen captions: ${captions}. Voice-over: ${voiceover}. Music pacing: ${music}. User's idea and audience: ${idea.trim().slice(0, 4000)}${videoContext}${imageDescriptions.length
-        ? `\nUploaded image references analyzed locally with Florence-2 (use as visual references, not source footage):\n${imageDescriptions.map((image) => `${image.name}: ${image.description}`).join("\n")}`
-        : ""}`;
-      const requestPlan = (imagePayload: string[]) => apiFetch(`${API_BASE}/api/chat`, {
+      const message = `Create a practical footage-first edit decision list, not motion graphics or animated scenes. Type: ${language === "en" ? TYPE_ENGLISH[contentType] : selectedType?.label}. Platform: ${platform}. Aspect ratio: ${ratio}. Target length: ${duration} seconds. On-screen captions: ${captions}. Voice-over: ${voiceover}. Music pacing: ${music}. User's idea and audience: ${idea.trim().slice(0, 4000)}${videoContext}`;
+      const response = await apiFetch(`${API_BASE}/api/chat`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          provider_id: providerId,
+          provider_id: visionProvider?.id ?? providerId,
           message,
-          images: imagePayload,
+          images: images.map((image) => image.dataUrl),
           system_prompt: `You are a footage-first documentary/social-video editor. Never turn this request into motion graphics, CSS animation, or AI-generated footage. Return a practical edit decision list that uses only footage/assets the user provides or has legal permission to use; never propose scraping or downloading social-media videos. Respond in ${language === "ar" ? "Arabic" : "English"} with a hook, cut order and approximate in/out times, transition notes, a timed voice-over script, optional captions, and a closing. Put only the spoken narration between the exact markers VOICEOVER: and END VOICEOVER. Keep the full edit within ${duration} seconds at ${ratio}, and do not claim you rendered a video.`,
           temperature: 0.6,
           max_tokens: 3000,
         }),
       });
-      let response = await requestPlan(capability === "no" ? [] : images.map((image) => image.dataUrl));
-      let result: unknown = await response.json();
-      if (!response.ok && images.length > 0 && capability !== "no" &&
-        [400, 413, 415, 422].includes(response.status)) {
-        const imageDescriptionsFallback = await Promise.all(images.map(async (image) => ({
-          name: image.name,
-          description: await analyzeImageWithFlorence(image.dataUrl),
-        })));
-        const fallbackMessage = `${message}\n\nUploaded image references analyzed locally with Florence-2:\n${imageDescriptionsFallback
-          .map((image) => `${image.name}: ${image.description}`).join("\n")}`;
-        response = await apiFetch(`${API_BASE}/api/chat`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            provider_id: providerId,
-            message: fallbackMessage,
-            system_prompt: `You are a footage-first social-video editor. Return an edit decision list using only user-provided or legally authorized assets, not motion graphics, animation, or scraped videos. Include cut order, timings, transition notes, captions and voice-over. Put the spoken words between exact VOICEOVER: and END VOICEOVER markers. Respond in ${language === "ar" ? "Arabic" : "English"}.`,
-            temperature: 0.6,
-            max_tokens: 3000,
-          }),
-        });
-        result = await response.json();
-      }
+      const result: unknown = await response.json();
       if (!response.ok) {
         const detail = result && typeof result === "object" && "detail" in result && typeof result.detail === "string"
           ? result.detail : `فشل الطلب (${response.status}).`;
@@ -797,7 +773,7 @@ export default function ContentEditingStudio({
                 </div>
               ))}
             </div>}
-            <p>{tr("ستُرسل الصور للمزوّد لدعم الرؤية. إذا لم يدعم الصور، سيحللها Florence-2 محليًا.", language)}</p>
+            <p>{tr("يجب أن يدعم المزوّد المختار تحليل الصور؛ تُرسل الصور إليه مباشرة ولا تُنزّل المنصة نموذجًا محليًا.", language)}</p>
           </section>
 
           <fieldset className="content-editing-toggles">
