@@ -30,6 +30,14 @@
   gap: 14px;
 }
 
+.microcontroller-header-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .microcontroller-title > div {
   min-width: 0;
 }

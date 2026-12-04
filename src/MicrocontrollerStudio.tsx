@@ -337,7 +337,7 @@ const EXAMPLES = [
   { name: "قراءة مدخل", code: `const int INPUT_PIN = 2;\n\nvoid setup() {\n  Serial.begin(115200);\n  pinMode(INPUT_PIN, INPUT_PULLUP);\n}\n\nvoid loop() {\n  Serial.println(digitalRead(INPUT_PIN));\n  delay(100);\n}\n` },
 ];
 
-export default function MicrocontrollerStudio() {
+export default function MicrocontrollerStudio({ onOpenAgent }: { onOpenAgent?: () => void }) {
   const { user, status: authStatus } = useAuth();
   const accountId = user?.id ?? "local";
   const hardwareAllowed = Boolean(authStatus && (
@@ -370,7 +370,7 @@ export default function MicrocontrollerStudio() {
   const [installationLocationInput, setInstallationLocationInput] = useState("");
   const [coreStatus, setCoreStatus] = useState<{ fqbn: string; location: string; installed: boolean } | null>(null);
   const [aiBusy, setAiBusy] = useState(false);
-  const [busy, setBusy] = useState<Action | "save" | "ai" | "">("");
+  const [busy, setBusy] = useState<Action | "save" | "ai" | "launch" | "">("");
   const [buildStartedAt, setBuildStartedAt] = useState<number | null>(null);
   const [buildElapsedSeconds, setBuildElapsedSeconds] = useState(0);
   const [terminalCommand, setTerminalCommand] = useState("");
@@ -858,6 +858,27 @@ export default function MicrocontrollerStudio() {
     });
   }, [disconnectSerial]);
 
+  async function openInTfCode() {
+    if (!projectId || !await saveProject()) return;
+    setBusy("launch");
+    setError("");
+    setNotice("");
+    try {
+      const response = await apiFetch(`${API_BASE}/api/microcontrollers/launch-vscode/${encodeURIComponent(projectId)}`, {
+        method: "POST",
+      });
+      const body: unknown = await response.json();
+      if (!response.ok) throw new Error(detailFrom(body, "تعذّر فتح مشروع Firmware في TF CODE."));
+      if (!body || typeof body !== "object" || Array.isArray(body) || !("launched" in body) || body.launched !== true) {
+        throw new Error("لم يؤكد TF CODE فتح مساحة Firmware.");
+      }
+      setNotice("تم فتح مساحة Firmware نفسها في TF CODE.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "تعذّر فتح مشروع Firmware في TF CODE.");
+    } finally {
+      setBusy("");
+    }
+  }
   async function saveProject(): Promise<boolean> {
     if (!projectId) return false;
     setBusy("save");
@@ -1208,7 +1229,10 @@ export default function MicrocontrollerStudio() {
             <p>بيئة Arduino داخل TaskFlow: ملفات ومحرر C++، مساعد AI، منصات ومكتبات، بناء ورفع ومراقبة Serial.</p>
           </div>
         </div>
-        <span className="microcontroller-ai-label"><Sparkles size={16} /> محرر مستقل بمساعد AI</span>
+        <div className="microcontroller-header-actions">
+          <span className="microcontroller-ai-label"><Sparkles size={16} /> محرر مستقل بمساعد AI</span>
+          {onOpenAgent && <button type="button" onClick={onOpenAgent}>فتح TF CODE Agent</button>}
+        </div>
       </header>
 
       {available === false && (
@@ -1231,6 +1255,9 @@ export default function MicrocontrollerStudio() {
           <div className="microcontroller-section-heading">
             <div><CircuitBoard size={18} /><h2>Firmware</h2></div>
             <div className="microcontroller-editor-actions">
+              <button type="button" onClick={() => void openInTfCode()} disabled={!projectId || Boolean(busy)}>
+                {busy === "launch" ? <LoaderCircle className="microcontroller-spin" size={15} /> : <ExternalLink size={15} />} فتح TF CODE
+              </button>
               <button type="button" onClick={() => void saveProject()} disabled={!projectId || Boolean(busy)}>
                 {busy === "save" ? <LoaderCircle className="microcontroller-spin" size={15} /> : <Check size={15} />} حفظ
               </button>

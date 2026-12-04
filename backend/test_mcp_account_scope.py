@@ -503,3 +503,32 @@ def test_inactive_canva_callback_returns_conflict_without_requiring_session(mcp_
         )
         assert response.status_code == 409
         assert "No active MCP authorization" in response.json()["detail"]
+
+
+def test_microcontroller_launch_uses_account_workspace_and_admin_policy(mcp_test_database, monkeypatch):
+    main = mcp_test_database
+    launches = []
+
+    def fake_launch(owner_id, project_id, workspace_root=None):
+        launches.append((owner_id, project_id, workspace_root))
+        return {"launched": True}
+
+    monkeypatch.setattr(main, "launch_vscode_project", fake_launch)
+    monkeypatch.setattr(main, "request_is_loopback", lambda _request: True)
+    with TestClient(main.app, base_url="http://127.0.0.1", client=("127.0.0.1", 12345)) as client:
+        admin_headers = register(client, "microcontroller-launch-admin")
+        user_headers = register(client, "microcontroller-launch-user")
+        project_id = "a" * 32
+
+        denied = client.post(
+            f"/api/microcontrollers/launch-vscode/{project_id}",
+            headers=user_headers,
+        )
+        assert denied.status_code == 403
+
+        opened = client.post(
+            f"/api/microcontrollers/launch-vscode/{project_id}",
+            headers=admin_headers,
+        )
+        assert opened.status_code == 200
+        assert opened.json()["launched"] is True

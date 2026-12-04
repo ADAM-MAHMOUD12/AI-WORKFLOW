@@ -3188,6 +3188,26 @@ async def update_microcontroller_workspace(
     )
 
 
+@app.post("/api/microcontrollers/launch-vscode/{project_id}", dependencies=[Depends(require_api_token)])
+async def launch_microcontroller_vscode(
+    project_id: str,
+    request: Request,
+    principal: dict[str, Any] | None = Depends(require_api_token),
+):
+    if not request_is_loopback(request):
+        raise HTTPException(status_code=403, detail="Opening a local editor is only available from this device.")
+    if auth_settings()["multi_user_enabled"] and (
+        principal is None or principal.get("role") != "admin"
+    ):
+        raise HTTPException(status_code=403, detail="Only the local administrator may install or launch desktop applications.")
+    owner_id = principal["id"] if principal else None
+    return await asyncio.to_thread(
+        launch_vscode_project,
+        owner_id,
+        project_id,
+        MICROCONTROLLER_WORKSPACE_ROOT,
+    )
+
 @app.post("/api/programming/launch-vscode/{project_id}", dependencies=[Depends(require_api_token)])
 async def launch_programming_vscode(
     project_id: str,

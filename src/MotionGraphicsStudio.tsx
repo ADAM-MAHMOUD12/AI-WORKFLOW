@@ -49,6 +49,7 @@ type PendingContinuation = {
   repairPrompt?: string;
   repairing?: boolean;
 };
+
 type AiResponseLog = { attempt: number; status: string; reply: string; error?: string };
 type Voiceover = { file: File; url: string; duration: number };
 type VideoReference = {
@@ -1022,15 +1023,6 @@ export default function MotionGraphicsStudio({
     let attemptReply = "";
     let locallyRepairable = false;
     let automaticRepairCount = 0;
-    if (continuation?.repairPrompt && !continuation.repairing) {
-      try {
-        parseW2MProject(continuation.reply);
-        fullReply = continuation.reply;
-        locallyRepairable = true;
-      } catch {
-        // Keep the compiler-guided provider repair for programs that remain invalid.
-      }
-    }
     const requestProviderId = continuation?.providerId ?? providerId;
     let activeProjectId = projectId;
     let message = continuation?.repairPrompt ?? continuation?.message ?? "";
@@ -1047,6 +1039,15 @@ export default function MotionGraphicsStudio({
       setAiResponses((current) => current.map((entry) => entry.attempt === number ? { ...entry, ...patch } : entry));
     };
 
+    if (continuation?.repairPrompt && !continuation.repairing) {
+      try {
+        parseW2MProject(continuation.reply);
+        fullReply = continuation.reply;
+        locallyRepairable = true;
+      } catch {
+        // Keep the compiler-guided provider repair for programs that remain invalid.
+      }
+    }
     try {
       setProgress("يفتح مشروع OpenFilm الحقيقي ويقرأ نسخته الحالية...");
       if (characterReferences.length && !attachReferenceImages) {

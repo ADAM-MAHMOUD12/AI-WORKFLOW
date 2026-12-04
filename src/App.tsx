@@ -1110,7 +1110,12 @@ function WorkspaceApp() {
     }
 
     if (page === "Microcontrollers") {
-      return <MicrocontrollerStudio />;
+      return <MicrocontrollerStudio
+        onOpenAgent={() => {
+          sessionStorage.setItem("taskflow-ai-chat-next-mode-v1", "code");
+          setPage("AI Chat");
+        }}
+      />;
     }
 
     if (page === "MCP Connections") {

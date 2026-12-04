@@ -696,10 +696,10 @@ def _ensure_vscode_extension(executable: Path, extension_package: Path) -> None:
         raise HTTPException(status_code=500, detail=f"VS Code failed to install the TF CODE extension with exit code {install_exit_code}.")
 
 
-def launch_vscode_project(owner_id: str | None, project_id: str) -> dict[str, str | bool | int]:
+def launch_vscode_project(owner_id: str | None, project_id: str, workspace_root: Path | None = None) -> dict[str, str | bool | int]:
     if os.name != "nt":
         raise HTTPException(status_code=501, detail="Automatic VS Code setup is currently supported on Windows only.")
-    project_directory = _project_directory(owner_id, project_id)
+    project_directory = _project_directory(owner_id, project_id, workspace_root)
     if not project_directory.is_dir():
         raise HTTPException(status_code=404, detail="The TF CODE project workspace does not exist.")
 
